@@ -15,7 +15,7 @@ Useful for many tests:
 - **ST-1 Normal startup.** Power on with the Qwiic Twist connected.
   Expected: one short beep at the end of startup. The backlight stays on after the beep. The main screen shows the setpoint as `---` (green, station Off) and the live tip temperature (magenta). The heater is off (`duty` 0).
 - **ST-2 Qwiic Twist missing.** Power on with the Twist unplugged.
-  Expected: "Qwiic Twist not found!" on the screen, and nothing else happens. The heater stays off.
+  Expected: "Qwiic Twist not found!" on the screen, and nothing else happens (the watchdog isn't running yet, so the board doesn't reset: leave it for a minute). The heater stays off.
 
 ## 2. Input
 
@@ -116,3 +116,18 @@ General fault behaviour, checked as part of every fault test below: the heater t
   Expected: they match.
 - **RC-4 Faults over RPC (#24).** During a fault from section 6: `input rotate 5`, then `input press` while the condition is still present, then after it's gone.
   Expected: as with the knob — rotate is ignored, the press is refused while the condition is present and acknowledges the fault (to Off) once it's gone. `status fault` shows the latched fault until then.
+
+## 11. Watchdog and power-up
+
+The hardware watchdog resets the board when the 100 ms measurement cycle hasn't run to the end for 512 ms (#4). `BCM23` is the heater PWM pin (physical pin 16 on the 40-pin header).
+
+- **WD-1 Hang resets the board and the heater goes off (#4) (self-test build).** Upload the `seeed_wio_terminal_wdt_selftest` environment (PlatformIO sidebar: select that env, then Upload): the left button hangs the program. From cold, set 300 °C and switch on, and while the heater is at full power (heating up) press the left button. Optional: a scope or meter on `BCM23`.
+  Expected: within about half a second the board resets, and the display restarts. The fault screen shows "Program hung (watchdog reset)" with two beeps (no startup beep), `duty` is 0 (`lrpcc status duty`) and the tip cools. `BCM23` is low from the reset on. A knob press acknowledges the fault and lands in Off.
+- **WD-2 Other resets are not reported (#4).** Normal firmware. Press the reset button once, and power-cycle once.
+  Expected: after each, one startup beep and the main screen in Off, no fault.
+- **WD-3 Panic doesn't reset (#4) (code change).** With the PA-1 change in place, cause the panic and leave the panic screen up for 10 s.
+  Expected: the screen stays, there's no reboot until a new knob press.
+- **WD-4 Real hang: stuck I2C clock (#4).** Normal firmware, no code change. Station On at 100 °C. Connect SCL of the Grove I2C connector to GND with a jumper wire, then turn the knob once. (A stuck SDA does nothing: the driver returns an error, the knob just stops responding. Measured for #4.)
+  Expected: the driver waits forever for the clock, the watchdog resets the board within 512 ms, and the next `setup()` shows "Program hung (watchdog reset)" in red on the screen, and then hangs in `twist.begin()` while SCL is still grounded (black screen apart from that text). The heater stays off. After releasing SCL, "Qwiic Twist not found!" appears below the text, as in ST-2. After a reset, the station is back to normal and doesn't show the message again (see WD-2). Until #31 is done, a stuck bus at boot is not handled any better than that.
+- **WD-5 Heater stays off in bootloader mode (#4).** 12 V on, tip inserted, station On at 300 °C. Double-tap the reset slider so the board enters bootloader mode (the pin floats there).
+  Expected: the tip cools: the pull-down on the heater MOSFET's gate keeps the heater off with the pin floating.

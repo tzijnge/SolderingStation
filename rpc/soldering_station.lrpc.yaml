@@ -22,7 +22,7 @@ enums:
   - name: Fault
     external: safety/SafetyMonitor.h
     external_namespace: SafetyMonitor
-    fields: [None, OverTemperature, ThermalRunaway, HeaterSaturated]
+    fields: [None, OverTemperature, ThermalRunaway, HeaterSaturated, WatchdogReset]
   - name: Button
     fields: [Left, Middle, Right]
 

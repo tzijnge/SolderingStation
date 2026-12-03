@@ -94,6 +94,9 @@ private:
     case SafetyMonitor::Fault::HeaterSaturated:
       stream << "Heater at full power too long";
       break;
+    case SafetyMonitor::Fault::WatchdogReset:
+      stream << "Program hung (watchdog reset)";
+      break;
     default:
       // A fault without its own message yet - at least name it (the numeric
       // value too, in case faultName() doesn't know it either).

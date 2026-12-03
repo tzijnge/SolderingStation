@@ -96,13 +96,12 @@ tip sensor (16uV/°C) -> PCB amplifier (gain 68000/150) -> ADC (12-bit, 3.3V ref
 - The reverse-polarity protection diode on the supply input is a **Schottky** diode (not silicon) — its lower forward voltage drop (~0.2–0.3V vs. ~0.7V) leaves more of the supply's voltage headroom for the heater.
 - PWM output pin: `BCM23`/A2.
 
-⚠️ **Safety note:** the firmware cuts the heater when the tip goes above a fixed temperature limit (`OVER_TEMPERATURE_LIMIT_C` in `src/safety/SafetyMonitor.h`). The fault stays latched, shown on a separate fault screen, until the tip has cooled below the limit and the knob is pressed. It also faults when the heater runs at (near) full power without the tip heating up below 150C (`ThermalRunaway`, catches a shorted sensor within ~3s), or for 15s without a break at any temperature (`HeaterSaturated`). Every fault beeps twice. At the time of writing the firmware still has:
+⚠️ **Safety note:** the firmware cuts the heater when the tip goes above a fixed temperature limit (`OVER_TEMPERATURE_LIMIT_C` in `src/safety/SafetyMonitor.h`). The fault stays latched, shown on a separate fault screen, until the tip has cooled below the limit and the knob is pressed. It also faults when the heater runs at (near) full power without the tip heating up below 150C (`ThermalRunaway`, catches a shorted sensor within ~3s), or for 15s without a break at any temperature (`HeaterSaturated`). Every fault beeps twice. A hardware watchdog resets the board if the program hangs (the heater is hardware PWM and would otherwise keep its last duty), and the station then starts in Fault with "Program hung (watchdog reset)"; the pull-down on the heater MOSFET's gate keeps the heater off while the pin floats during a reset. At the time of writing the firmware still has:
 
 - no sensor fault detection: a sensor that fails while the tip is hot is only caught by the 15s saturation check;
-- no power or duty cap;
-- no hardware watchdog.
+- no power or duty cap.
 
-These are tracked in issues #3, #4 and #7. Until they're implemented, do not leave the station heating unattended.
+These are tracked in issues #3 and #7. Until they're implemented, do not leave the station heating unattended.
 
 ### Modifications to the Elektor design
 

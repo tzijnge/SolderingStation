@@ -13,7 +13,12 @@ class CounterPwmOutput
 public:
   explicit CounterPwmOutput(uint32_t pin_) : pin(pin_) {}
 
-  void begin() { pinMode(pin, OUTPUT); }
+  // Low from the moment it's an output, until the first onCounterChanged().
+  void begin()
+  {
+    pinMode(pin, OUTPUT);
+    digitalWrite(pin, LOW);
+  }
 
   void onCounterChanged(uint8_t value)
   {
