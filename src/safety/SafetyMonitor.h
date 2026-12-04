@@ -30,6 +30,10 @@ public:
     OverTemperature,
     ThermalRunaway,
     HeaterSaturated,
+    // Not a condition that check() detects: reported once at boot when the
+    // previous run was ended by the hardware watchdog (the program hung).
+    // Appended last, so the numbers of the other values (RPC) don't change.
+    WatchdogReset,
   };
 
   // For fault messages (see FaultScreen). No default case on purpose:
@@ -46,6 +50,8 @@ public:
       return "ThermalRunaway";
     case Fault::HeaterSaturated:
       return "HeaterSaturated";
+    case Fault::WatchdogReset:
+      return "WatchdogReset";
     }
     return "?";
   }

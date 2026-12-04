@@ -38,10 +38,12 @@ public:
 
 private:
   // Nothing is sent while no client has the port open (DTR, see
-  // TelemetryService). With the port open but not being read, write() gives
-  // up after 70 ms per packet; a frame of up to 64 bytes (a telemetry sample
-  // is 17) is one packet, so it's either sent whole or dropped whole and the
-  // client stays in sync.
+  // TelemetryService). With the port open but not being read, write() only
+  // waits when the previous packet hasn't been picked up by the host, at most
+  // 70 ms, and then drops the packet; while the host still isn't reading, the
+  // following writes are dropped without waiting. A frame of up to 64 bytes (a
+  // telemetry sample is 17) is one packet, so it's either sent whole or dropped
+  // whole and the client stays in sync.
   void lrpcTransmit(lrpc::span<const uint8_t> bytes) override
   {
     if (serial.dtr())

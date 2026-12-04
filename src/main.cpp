@@ -55,6 +55,7 @@
 #include "temperature/TemperatureSetpoint.h"
 #include "temperature/TipTemperature.h"
 #include "temperature/TipTemperatureDisplayTask.h"
+#include "watchdog/Watchdog.h"
 
 // LGFX_AUTODETECT (platformio.ini build_flags) configures this for the WIO
 // Terminal's exact ILI9341/SERCOM7/backlight setup automatically.
@@ -114,7 +115,22 @@ auto rotateDown = []() { rotate(-1); };
 auto rotateUp = []() { rotate(1); };
 
 EncoderTask encoderTask(twist, BCM21, rotate, press);
+#ifdef WATCHDOG_SELFTEST
+// Test build only (env:seeed_wio_terminal_wdt_selftest, see REGRESSION_TESTS.md
+// WD-1): the left button hangs the program, to check that the watchdog resets
+// the board and the heater goes off. The empty asm statement keeps the
+// compiler from removing a loop without side effects.
+auto hang = []()
+{
+  while (true)
+  {
+    __asm__ volatile("");
+  }
+};
+NotifyTask leftButtonTask(hang);
+#else
 NotifyTask leftButtonTask(rotateDown);
+#endif
 NotifyTask middleButtonTask(press);
 NotifyTask rightButtonTask(rotateUp);
 
@@ -221,6 +237,11 @@ auto measureAndResume = []()
   // takes effect exactly when resume() un-pauses it below.
   pwmOutput.onCounterChanged(duty);
   pwmOutput.resume();
+  // The only place the watchdog is fed, and the last statement: it proves the
+  // whole measurement cycle (sample, safety check, PID, PWM update) ran to the
+  // end. If the program hangs anywhere, the board resets within 512 ms and the
+  // heater pin goes low. Never feed it from an interrupt - see Watchdog.h.
+  Watchdog::feed();
 };
 
 // Remote control and telemetry over the USB serial port with LotusRPC - see
@@ -312,9 +333,14 @@ void panic(etl::string_view title, etl::string_view detail)
   // EncoderTask), so first wait until it's been released for 200ms - else
   // that same press would reboot straight away, before the screen can be
   // read.
+  //
+  // Both waits feed the watchdog: the heater is off here, so there's nothing
+  // to protect, but without it the board would reset after 512 ms, long before
+  // anyone could read the screen. A hang while drawing the screen still resets.
   uint32_t releasedSince = millis();
   while (millis() - releasedSince < 200)
   {
+    Watchdog::feed();
     if (twist.isPressed())
     {
       releasedSince = millis();
@@ -323,6 +349,7 @@ void panic(etl::string_view title, etl::string_view detail)
   }
   while (!twist.isPressed())
   {
+    Watchdog::feed();
     delay(10);
   }
 
@@ -371,6 +398,12 @@ extern "C" int sysTickHook(void)
 
 void setup()
 {
+  // Before anything slow (display, I2C): drive the heater pin low as early as
+  // possible. Until here it floats (its pull-down on the controller board
+  // keeps the heater off meanwhile).
+  pwmOutput.begin();
+  pwmOutput.onCounterChanged(0); // defined-off PWM state from boot, matching stationFsm's initial Off state
+
   // USB CDC: the baud rate is ignored, data goes at USB speed. Carries the
   // RPC traffic (rpcServer) and the panic message.
   Serial.begin(115200);
@@ -387,9 +420,23 @@ void setup()
   // rotation 1 as this board's correct upright landscape orientation.
   tft.setRotation(1);
   tft.fillScreen(TFT_BLACK);
-  tft.setTextColor(TFT_WHITE, TFT_BLACK);
   tft.setTextSize(2);
   tft.setCursor(10, 10);
+
+  // Read once, here: shown straight away, before twist.begin() below, which can
+  // hang for good on a stuck I2C bus (the cause of a watchdog reset in the
+  // first place, if a stuck bus hung the running program) or fail and stop
+  // setup() with "Qwiic Twist not found!". Either way the reason for the
+  // reset is on the screen. If setup() gets through, the Fault state with the
+  // same text takes over at the end (see below).
+  const bool watchdogReset = Watchdog::lastResetWasWatchdog();
+  if (watchdogReset)
+  {
+    tft.setTextColor(TFT_RED, TFT_BLACK);
+    tft.println("Program hung (watchdog reset)");
+    tft.println();
+  }
+  tft.setTextColor(TFT_WHITE, TFT_BLACK);
 
   if (!twist.begin())
   {
@@ -439,8 +486,6 @@ void setup()
   // Shared with TemperatureDisplay's suffix positioning - see its header.
   tft.setTextPadding(TemperatureDisplay::NUMBER_PADDING);
 
-  pwmOutput.begin();
-  pwmOutput.onCounterChanged(0); // defined-off PWM state from boot, matching stationFsm's initial Off state
   // Before anything can post events to it: the scheduler (and with it every
   // producer - buttons, encoder, measurement cycle) only starts in loop().
   stationFsm.start();
@@ -488,10 +533,28 @@ void setup()
   scheduler.add_task(screenManager);
   scheduler.set_idle_callback(idleCallback);
 
-  // Short startup beep, last in setup() so it also signals that init
-  // succeeded (e.g. the Twist was found). Turned off again by beeperTask
-  // once the scheduler runs.
-  beeper.beep(1);
+  // After a watchdog reset the station starts in Fault instead of Off, so
+  // someone who comes back to an unattended station sees that the program
+  // hung. Posted here rather than right after stationFsm.start(): entering
+  // Fault beeps, which needs the beeper timer registered above. The two fault
+  // beeps replace the startup beep.
+  if (watchdogReset)
+  {
+    stationFsm.receive(StationEvent::FaultDetected(SafetyMonitor::Fault::WatchdogReset));
+  }
+  else
+  {
+    // Short startup beep, so it also signals that init succeeded (e.g. the
+    // Twist was found). Turned off again by beeperTask once the scheduler
+    // runs.
+    beeper.beep(1);
+  }
+
+  // Last in setup(), after everything slow and everything that can block
+  // (display, I2C, "Qwiic Twist not found" above) - from here, the
+  // measurement cycle must run at least every 512 ms. The first feed comes
+  // from the first measureAndResume(), ~100 ms into loop().
+  Watchdog::begin();
 }
 
 void loop()

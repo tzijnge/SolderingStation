@@ -5,6 +5,7 @@ Source: [src/station/StationFsm.h](../src/station/StationFsm.h). Events: [src/st
 ```mermaid
 stateDiagram-v2
     [*] --> Off
+    [*] --> Fault : boot after a watchdog reset / latch WatchdogReset
 
     Off --> On : Rotate / apply steps
     Off --> On : Press
@@ -47,8 +48,10 @@ stateDiagram-v2
 |---|---|
 | `Rotate(steps)` | Qwiic Twist rotation, left (−1) and right (+1) buttons, RPC `input rotate` (0 steps is ignored) and `input button left\|right` |
 | `Press` | Qwiic Twist push, middle button, RPC `input press` and `input button middle` |
-| `FaultDetected(fault)` | `SafetyMonitor::check()` in the 100 ms measurement cycle, posted every cycle the condition is present |
+| `FaultDetected(fault)` | `SafetyMonitor::check()` in the 100 ms measurement cycle, posted every cycle the condition is present; `WatchdogReset` once at the end of `setup()` (see below) |
 
 **RPC inputs** ([src/rpc/InputService.h](../src/rpc/InputService.h)) call the same delegates as the knob and buttons, so the FSM can't tell them apart. That includes acknowledging a fault and switching the heater on from a PC. There's no other path from RPC to the heater.
 
-**Fault sources** (`SafetyMonitor::Fault`): `OverTemperature` (tip above 450 °C on a single sample; it also trips, in every state, when a tip disconnected from a connected cable picks up enough mains hum to swing to the top of the ADC range, but that is environment-dependent, not a reliable missing-tip check), `ThermalRunaway` (duty ≥ 200 for 3 s while below 150 °C, without rising 20 °C), `HeaterSaturated` (duty ≥ 200 for 15 s without a break). Entering Fault beeps twice, since while soldering the user is likely not watching the screen.
+**Fault sources** (`SafetyMonitor::Fault`): `OverTemperature` (tip above 450 °C on a single sample; it also trips, in every state, when a tip disconnected from a connected cable picks up enough mains hum to swing to the top of the ADC range, but that is environment-dependent, not a reliable missing-tip check), `ThermalRunaway` (duty ≥ 200 for 3 s while below 150 °C, without rising 20 °C), `HeaterSaturated` (duty ≥ 200 for 15 s without a break), `WatchdogReset` (the previous run was ended by the watchdog, reported once at boot). Entering Fault beeps twice, since while soldering the user is likely not watching the screen.
+
+**Watchdog.** The SAMD51 hardware watchdog ([src/watchdog/Watchdog.h](../src/watchdog/Watchdog.h)) resets the board when the 100 ms measurement cycle hasn't run to the end for 512 ms (it's fed only at the end of `measureAndResume()`), so a hung program can leave the heater on for at most that long. The heater PWM is hardware, so it keeps running at its last duty when the CPU hangs; the reset stops it, and the pull-down on the heater MOSFET's gate keeps the heater off until the firmware drives the pin again. After such a reset the station starts in Fault with `WatchdogReset` ("Program hung (watchdog reset)") instead of Off, with two beeps instead of the startup beep. Unlike the other faults it isn't a condition that can persist, so a knob press acknowledges it at once. `panic()` feeds the watchdog while it waits for the knob.
