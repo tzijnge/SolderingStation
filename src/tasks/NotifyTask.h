@@ -24,7 +24,10 @@
 class NotifyTask : public etl::task
 {
 public:
-  explicit NotifyTask(etl::delegate<void(void)> onNotify_) : etl::task(TASK_PRIORITY_INPUT), onNotify(onNotify_) {}
+  explicit NotifyTask(etl::delegate<void(void)> onNotify_, etl::task_priority_t priority = TASK_PRIORITY_INPUT)
+      : etl::task(priority), onNotify(onNotify_)
+  {
+  }
 
   void notify() { pending.fetch_add(1); }
 

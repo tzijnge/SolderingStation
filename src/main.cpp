@@ -47,7 +47,10 @@
 #include "station/StationEvents.h"
 #include "station/StationFsm.h"
 #include "system/Panic.h"
+#include "tasks/CycleGate.h"
+#include "tasks/CycleProbe.h"
 #include "tasks/EncoderTask.h"
+#include "tasks/GatedTask.h"
 #include "tasks/NotifyTask.h"
 #include "temperature/SetpointDisplayTask.h"
 #include "temperature/TemperatureController.h"
@@ -192,6 +195,12 @@ struct SysTickGuard
 // are in milliseconds.
 etl::callback_timer_interrupt<4, SysTickGuard> swTimer;
 
+// Where the scheduler is in the 100ms cycle: every task but the pause and
+// sample tasks stays out of the PWM-off window and doesn't start a slice that
+// wouldn't be done before the next pause (see tasks/CycleGate.h and the
+// GatedTask wrappers below).
+CycleGate cycleGate;
+
 etl::timer::id::type beeperTimerId; // assigned once in setup()
 void startBeeperTimer() { swTimer.start(beeperTimerId); }
 
@@ -210,11 +219,14 @@ uint8_t appliedDuty = 0;
 
 auto pauseForMeasurement = []()
 {
+  probe.pauseDelayUs = CycleProbe::usBetween(probe.pauseNotifyCyc, CycleProbe::cyc());
   pwmOutput.pause();
+  probe.pauseStartCyc = CycleProbe::cyc();
   swTimer.start(measureTimerId);
 };
 auto measureAndResume = []()
 {
+  probe.sampleDelayUs = CycleProbe::usBetween(probe.sampleNotifyCyc, CycleProbe::cyc());
   adcInput.sample();
   SafetyMonitor::Fault fault = safetyMonitor.check(tipTemperature.value(), appliedDuty);
   if (fault != SafetyMonitor::Fault::None)
@@ -237,6 +249,9 @@ auto measureAndResume = []()
   // takes effect exactly when resume() un-pauses it below.
   pwmOutput.onCounterChanged(duty);
   pwmOutput.resume();
+  probe.pwmOffUs = CycleProbe::usBetween(probe.pauseStartCyc, CycleProbe::cyc());
+  // The PWM-off window is over: the other tasks may run again.
+  cycleGate.onWindowClosed();
   // The only place the watchdog is fed, and the last statement: it proves the
   // whole measurement cycle (sample, safety check, PID, PWM update) ran to the
   // end. If the program hangs anywhere, the board resets within 512 ms and the
@@ -263,8 +278,11 @@ RpcServer rpcServer(Serial);
 // pwmOutput.resume() to run promptly and predictably every cycle - same
 // reasoning as why display redraws are decoupled from it (see
 // TipTemperatureDisplayTask).
-NotifyTask pwmPauseTask(pauseForMeasurement);
-NotifyTask adcSampleTask(measureAndResume);
+// The only tasks that are never held back by the cycle gate, and first in
+// every scheduler round (TASK_PRIORITY_MEASURE): nothing else is running when
+// their timer fires, so the pause and the sample start right away.
+NotifyTask pwmPauseTask(pauseForMeasurement, TASK_PRIORITY_MEASURE);
+NotifyTask adcSampleTask(measureAndResume, TASK_PRIORITY_MEASURE);
 NotifyTask
     telemetryTask(etl::delegate<void(void)>::create<TelemetryService, &TelemetryService::sendSample>(telemetryService));
 NotifyTask beeperTask(etl::delegate<void(void)>::create<Beeper, &Beeper::onTimer>(beeper));
@@ -282,6 +300,61 @@ MainScreen mainScreen(tft, setpointDisplay, temperatureDisplay, setpointDisplayT
 FaultScreen faultScreen(tft, faultTemperatureDisplay, faultTemperatureDisplayTask);
 ScreenManager screenManager(tft, stationFsm, activeScreen, mainScreen, faultScreen);
 
+// The timer callbacks run in the SysTick interrupt and only notify a task, plus
+// the time stamps and the cycle gate's window flag.
+auto onPauseTimer = []()
+{
+  probe.pauseNotifyCyc = CycleProbe::cyc();
+  cycleGate.onCycleStart();
+  pwmPauseTask.notify();
+};
+auto onSampleTimer = []()
+{
+  probe.sampleNotifyCyc = CycleProbe::cyc();
+  adcSampleTask.notify();
+};
+
+// Worst-case slice of each task, in ms: the longest it runs once it has
+// started. A task only starts if its slice is over before the next PWM pause
+// (CycleGate::mayStart), so these are what the 100ms cycle is divided by, and
+// must be at least what the task really takes. Each slice is timed on the
+// device: the longest one since the last telemetry sample is in the telemetry
+// (slice_max_us, with slice_task), and a slice over its budget is counted
+// (budget_overruns), so a budget that's too small shows up in REGRESSION_TESTS.md
+// PW-1/PW-2 instead of silently stretching the window.
+//
+// Estimates, to be tightened with the measured values:
+// - display tasks: a number redraw is ~17 ms (SPI); ScreenManager clears the
+//   whole panel (~21 ms) and draws the new screen;
+// - EncoderTask: about 8 I2C transactions at 400 kHz;
+// - RpcServer: at most 64 bytes and their handlers;
+// - telemetry: one 64-byte USB packet. The first write after the PC stopped
+//   reading can block for up to 70 ms (see RpcServer::lrpcTransmit), once: the
+//   writes after that are dropped at once. That slice is counted as an overrun
+//   and accepted, the PC isn't reading so the display and keys can wait.
+// - the rest: a handful of function calls.
+constexpr uint32_t BUDGET_ENCODER_MS = 8;
+constexpr uint32_t BUDGET_BUTTON_MS = 2;
+constexpr uint32_t BUDGET_RPC_MS = 5;
+constexpr uint32_t BUDGET_NUMBER_REDRAW_MS = 25;
+constexpr uint32_t BUDGET_TELEMETRY_MS = 3;
+constexpr uint32_t BUDGET_BEEPER_MS = 1;
+constexpr uint32_t BUDGET_SCREEN_SWITCH_MS = 50;
+
+GatedTask gatedEncoderTask(encoderTask, cycleGate, SliceTask::Encoder, BUDGET_ENCODER_MS);
+GatedTask gatedLeftButtonTask(leftButtonTask, cycleGate, SliceTask::LeftButton, BUDGET_BUTTON_MS);
+GatedTask gatedMiddleButtonTask(middleButtonTask, cycleGate, SliceTask::MiddleButton, BUDGET_BUTTON_MS);
+GatedTask gatedRightButtonTask(rightButtonTask, cycleGate, SliceTask::RightButton, BUDGET_BUTTON_MS);
+GatedTask gatedRpcServer(rpcServer, cycleGate, SliceTask::Rpc, BUDGET_RPC_MS);
+GatedTask gatedSetpointDisplayTask(setpointDisplayTask, cycleGate, SliceTask::SetpointDisplay, BUDGET_NUMBER_REDRAW_MS);
+GatedTask gatedTelemetryTask(telemetryTask, cycleGate, SliceTask::Telemetry, BUDGET_TELEMETRY_MS);
+GatedTask gatedBeeperTask(beeperTask, cycleGate, SliceTask::Beeper, BUDGET_BEEPER_MS);
+GatedTask gatedTemperatureDisplayTask(temperatureDisplayTask, cycleGate, SliceTask::TemperatureDisplay,
+                                      BUDGET_NUMBER_REDRAW_MS);
+GatedTask gatedFaultTemperatureDisplayTask(faultTemperatureDisplayTask, cycleGate, SliceTask::FaultTemperatureDisplay,
+                                           BUDGET_NUMBER_REDRAW_MS);
+GatedTask gatedScreenManager(screenManager, cycleGate, SliceTask::ScreenManager, BUDGET_SCREEN_SWITCH_MS);
+
 // "Single" (not "multiple"): processes at most one unit of work per task
 // per round before moving to the next, so a task whose task_request_work()
 // stays true for an extended period (e.g. EncoderTask while the Twist's
@@ -289,6 +362,9 @@ ScreenManager screenManager(tft, stationFsm, activeScreen, mainScreen, faultScre
 // temperatureController and pwmOutput aren't scheduler tasks at all - each
 // update happens synchronously, inline, as part of the producing task's
 // task_process_work() call.
+//
+// Tasks run to completion, so every task except the pause and sample tasks is
+// added through its GatedTask wrapper (see above and tasks/CycleGate.h).
 etl::scheduler<etl::scheduler_policy_sequential_single, 13> scheduler;
 
 // See system/Panic.h. Runs inside whichever task hit the error and never
@@ -392,6 +468,7 @@ void onEncoderInterrupt()
 // nothing in this project's own logic depends on them anymore.
 extern "C" int sysTickHook(void)
 {
+  cycleGate.onTick();
   swTimer.tick(1);
   return 0;
 }
@@ -497,13 +574,15 @@ void setup()
       etl::delegate<void(uint16_t)>::create<TipTemperature, &TipTemperature::onAdcSample>(tipTemperature));
   adcInput.sample(); // seeds tipTemperature; temperatureDisplayTask's first poll draws the initial number
 
+  CycleProbe::enableCounter();
+
   // Registered but not started - only re-started by pauseForMeasurement,
   // repeating=false so it fires exactly once per arm.
-  measureTimerId = swTimer.register_timer(
-      etl::delegate<void(void)>::create<NotifyTask, &NotifyTask::notify>(adcSampleTask), 5U, false);
+  measureTimerId = swTimer.register_timer(etl::delegate<void(void)>(onSampleTimer), 5U, false);
 
-  etl::timer::id::type pwmPauseTimerId = swTimer.register_timer(
-      etl::delegate<void(void)>::create<NotifyTask, &NotifyTask::notify>(pwmPauseTask), 100U, true);
+  etl::timer::id::type pwmPauseTimerId =
+      swTimer.register_timer(etl::delegate<void(void)>(onPauseTimer), CycleGate::PERIOD_MS, true);
+  cycleGate.begin();
   swTimer.start(pwmPauseTimerId);
 
   // Drives telemetryTask - see there for why this is a separate task/timer
@@ -518,19 +597,19 @@ void setup()
 
   swTimer.enable(true);
 
-  scheduler.add_task(encoderTask);
-  scheduler.add_task(leftButtonTask);
-  scheduler.add_task(middleButtonTask);
-  scheduler.add_task(rightButtonTask);
-  scheduler.add_task(rpcServer);
-  scheduler.add_task(setpointDisplayTask);
   scheduler.add_task(pwmPauseTask);
   scheduler.add_task(adcSampleTask);
-  scheduler.add_task(telemetryTask);
-  scheduler.add_task(beeperTask);
-  scheduler.add_task(temperatureDisplayTask);
-  scheduler.add_task(faultTemperatureDisplayTask);
-  scheduler.add_task(screenManager);
+  scheduler.add_task(gatedEncoderTask);
+  scheduler.add_task(gatedLeftButtonTask);
+  scheduler.add_task(gatedMiddleButtonTask);
+  scheduler.add_task(gatedRightButtonTask);
+  scheduler.add_task(gatedRpcServer);
+  scheduler.add_task(gatedSetpointDisplayTask);
+  scheduler.add_task(gatedTelemetryTask);
+  scheduler.add_task(gatedBeeperTask);
+  scheduler.add_task(gatedTemperatureDisplayTask);
+  scheduler.add_task(gatedFaultTemperatureDisplayTask);
+  scheduler.add_task(gatedScreenManager);
   scheduler.set_idle_callback(idleCallback);
 
   // After a watchdog reset the station starts in Fault instead of Off, so

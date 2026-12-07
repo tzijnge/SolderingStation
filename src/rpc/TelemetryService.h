@@ -4,12 +4,14 @@
 #include <soldering_station.hpp>
 
 #include "station/StationFsm.h"
+#include "tasks/CycleProbe.h"
 #include "temperature/TemperatureSetpoint.h"
 #include "temperature/TipTemperature.h"
 
 // RPC service "telemetry": the "samples" stream, one sample per call of
 // sendSample() (every 100 ms, from main.cpp's telemetry timer) while a client
-// has started it. tools/telemetry.py forwards the samples to Teleplot.
+// has started it. tools/telemetry.py forwards the samples to Teleplot. Each
+// sample also carries the timing of the measurement cycle (tasks/CycleProbe.h).
 //
 // The stream also stops when the client closes the port (DTR drops, see
 // sendSample()): a client killed without sending stop would otherwise leave
@@ -41,7 +43,9 @@ public:
     // turning back on), so a plot clearly shows "no active setpoint".
     const int16_t setpoint = stationFsm.isOn() ? temperatureSetpoint.value() : 0;
     samples_response(setpoint, tipTemperature.value(), tipTemperature.filteredValue(), appliedDuty,
-                     tipTemperature.rawAdc(), stationFsm.fault());
+                     tipTemperature.rawAdc(), stationFsm.fault(), probe.pauseDelayUs, probe.sampleDelayUs,
+                     probe.pwmOffUs, probe.sliceMaxUs, static_cast<uint8_t>(probe.sliceTask), probe.budgetOverruns);
+    probe.clearSliceMax();
   }
 
 protected:

@@ -69,6 +69,8 @@ def main(port: str | None) -> None:
                     "duty": sample["duty"],
                     "adcRaw": sample["adc_raw"],
                     "fault": fault.field_id(sample["fault"]),
+                    "pwmOffUs": sample["pwm_off_us"],
+                    "sliceMaxUs": sample["slice_max_us"],
                 }
                 # No ">" in front, unlike Teleplot over serial: over UDP, ">" marks a
                 # log message, not a variable.
