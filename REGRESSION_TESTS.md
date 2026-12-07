@@ -131,3 +131,14 @@ The hardware watchdog resets the board when the 100 ms measurement cycle hasn't 
   Expected: the driver waits forever for the clock, the watchdog resets the board within 512 ms, and the next `setup()` shows "Program hung (watchdog reset)" in red on the screen, and then hangs in `twist.begin()` while SCL is still grounded (black screen apart from that text). The heater stays off. After releasing SCL, "Qwiic Twist not found!" appears below the text, as in ST-2. After a reset, the station is back to normal and doesn't show the message again (see WD-2). Until #31 is done, a stuck bus at boot is not handled any better than that.
 - **WD-5 Heater stays off in bootloader mode (#4).** 12 V on, tip inserted, station On at 300 °C. Double-tap the reset slider so the board enters bootloader mode (the pin floats there).
   Expected: the tip cools: the pull-down on the heater MOSFET's gate keeps the heater off with the pin floating.
+
+## 12. PWM-off window
+
+The heater PWM is paused for 5 ms around each tip temperature sample, and nothing else may stretch that window: all other work is scheduled around it (#33, `CycleGate`). The telemetry carries the timing (`pwm_off_us`, `pause_delay_us`, `sample_delay_us`, `slice_max_us`, `slice_task`, `budget_overruns`); `python tools/capture.py --seconds 180 --csv pwm.csv` prints their statistics (the first sample is left out). `slice_task` numbers are the `SliceTask` enum in `src/tasks/CycleProbe.h`.
+
+- **PW-1 Quiet (#33).** Setpoint 300 °C, station On, nothing touched, capture 3 minutes.
+  Expected: `pwm_off` median about 5.06 ms, max about 6 ms (tick jitter of the 1 ms SysTick). `pause_dly` and `sample_dly` below 1 ms. `budget overruns` 0.
+- **PW-2 Busy (#33).** Same capture, while turning the knob back and forth continuously (setpoint redraws) and now and then pressing the middle button (screen redraws), with the setpoint around 300 °C.
+  Expected: the same numbers as PW-1: median about 5.06 ms, max about 6 ms, delays below 1 ms, `budget overruns` 0. `slice_max` shows the longest slice (about 17-25 ms for a number redraw); if `budget overruns` isn't 0, `slice_task` says which task is over its budget in `main.cpp`.
+- **PW-3 PC not reading (#33).** Start the telemetry stream (`tools/telemetry.py`), then suspend the script (Ctrl+Z, or pause the process) for a minute, and use the knob.
+  Expected: at most one `budget overruns` increment from the first blocked USB write (up to 70 ms); the knob, display and heating respond as usual. After resuming the script, the stream continues.

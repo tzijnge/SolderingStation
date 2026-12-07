@@ -93,3 +93,15 @@ services:
           - { name: duty, type: uint8_t }
           - { name: adc_raw, type: uint16_t }
           - { name: fault, type: "@Fault" }
+          # Timing of the measurement cycle, see src/tasks/CycleProbe.h.
+          # Delays from the timer firing to the task starting, in us.
+          - { name: pause_delay_us, type: uint32_t }
+          - { name: sample_delay_us, type: uint32_t }
+          # PWM off: from the pause to the end of the resume.
+          - { name: pwm_off_us, type: uint32_t }
+          # Longest slice of a gated task since the previous sample, and which
+          # task (SliceTask in CycleProbe.h).
+          - { name: slice_max_us, type: uint32_t }
+          - { name: slice_task, type: uint8_t }
+          # Slices over their declared budget since startup.
+          - { name: budget_overruns, type: uint32_t }
