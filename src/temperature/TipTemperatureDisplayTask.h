@@ -9,13 +9,12 @@
 
 // Polls tipTemperature's value once per scheduler round and redraws only
 // when it's changed since the last draw - the same "only act on real
-// change" idiom this project's original Counter/CounterDisplay pair used
-// before the delegate_observable refactor. Doing it this way (rather than
+// change" idiom as SetpointDisplayTask. Doing it this way (rather than
 // TipTemperature notifying the display inline) means the (slow, SPI-
 // bound - see project notes) redraw runs on its own turn in the
 // scheduler, never blocking whichever task just produced the new value -
-// specifically, main.cpp's ADC measurement cycle, which needs to resume
-// PWM output right after sampling regardless of how long a redraw takes.
+// specifically, main.cpp's onMeasurement(), which should run promptly after
+// each sample (it writes the new duty) regardless of how long a redraw takes.
 //
 // Shows the filtered value (the same one the PID regulates on), with
 // hysteresis: the shown number only changes once the temperature has moved

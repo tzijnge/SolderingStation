@@ -3,7 +3,7 @@
 #include <stdint.h>
 
 // Converts a raw 12-bit ADC sample (0..4095, 0..3.3V - see
-// analogReadResolution(12) in main.cpp) into a Celsius tip temperature.
+// MeasurementLoop::setupAdc()) into a Celsius tip temperature.
 // Signal chain (nominal - the actual conversion is the measured
 // calibration in onAdcSample()):
 //   tip sensor (~16uV/*C) -> PCB amplifier (gain 68000/150) -> ADC (12-bit, 3.3V ref)

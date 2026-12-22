@@ -42,42 +42,25 @@ services:
         params:
           - { name: which, type: "@Button" }
 
-  # Return values are named "value", not after their function: for a
-  # parameter or return value with its function's name, LotusRPC 1.0.0
-  # generates code that doesn't compile (the local variable it stores it in
-  # hides the function). Same for input.button's "which".
+  # Everything in one call, taken at the same moment.
   - name: status
     functions:
-      - name: state
-        returns:
-          - { name: value, type: "@StateId" }
-      # The latched fault while in Fault, None otherwise.
-      - name: fault
-        returns:
-          - { name: value, type: "@Fault" }
-      # Kept while Off, so it's the value the station heats to when turned on.
-      - name: setpoint
-        returns:
-          - { name: value, type: int16_t }
-      - name: tip_temperature
-        returns_alias: Temperatures
-        returns:
-          - { name: measured, type: float }
-          - { name: filtered, type: float }
-      # PWM duty (0..255) applied in the last measurement cycle.
-      - name: duty
-        returns:
-          - { name: value, type: uint8_t }
-      # All of the above in one call, taken at the same moment.
       - name: all
         returns_alias: Status
         returns:
           - { name: state, type: "@StateId" }
+          # The latched fault while in Fault, None otherwise.
           - { name: fault, type: "@Fault" }
+          # Kept while Off, so it's the value the station heats to when turned on.
           - { name: setpoint, type: int16_t }
           - { name: measured, type: float }
           - { name: filtered, type: float }
+          # PWM duty (0..255) applied in the last measurement cycle.
           - { name: duty, type: uint8_t }
+          # Measurement cycles started and results delivered since boot (hardware
+          # loop, see MeasurementLoop.h). Equal, or one apart while a cycle is under way.
+          - { name: cycles, type: uint32_t }
+          - { name: results, type: uint32_t }
 
   - name: telemetry
     streams:

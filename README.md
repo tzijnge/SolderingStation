@@ -95,6 +95,7 @@ tip sensor (16uV/°C) -> PCB amplifier (gain 68000/150) -> ADC (12-bit, 3.3V ref
 - Power supply: **12V, 5A** (not the originally-considered 19V/3A laptop brick, which was bench-tested and found both underpowered — couldn't supply the ~9.5A peak current the element draws at 19V without significant ripple — and would have driven the element to ~4.5x its rated power at full duty).
 - The reverse-polarity protection diode on the supply input is a **Schottky** diode (not silicon) — its lower forward voltage drop (~0.2–0.3V vs. ~0.7V) leaves more of the supply's voltage headroom for the heater.
 - PWM output pin: `BCM23`/A2.
+- The heater PWM is paused for 5.5 ms each 100 ms around the tip temperature sample, timed entirely in hardware (TC2, event system, ADC1, restart of TC1 by event; see `src/measurement/MeasurementLoop.h`), so display redraws, Serial writes and other software can't stretch the pause. TC2, EVSYS channels 1-3 and ADC1 are reserved for it.
 
 ⚠️ **Safety note:** the firmware cuts the heater when the tip goes above a fixed temperature limit (`OVER_TEMPERATURE_LIMIT_C` in `src/safety/SafetyMonitor.h`). The fault stays latched, shown on a separate fault screen, until the tip has cooled below the limit and the knob is pressed. It also faults when the heater runs at (near) full power without the tip heating up below 150C (`ThermalRunaway`, catches a shorted sensor within ~3s), or for 15s without a break at any temperature (`HeaterSaturated`). Every fault beeps twice. A hardware watchdog resets the board if the program hangs (the heater is hardware PWM and would otherwise keep its last duty), and the station then starts in Fault with "Program hung (watchdog reset)"; the pull-down on the heater MOSFET's gate keeps the heater off while the pin floats during a reset. At the time of writing the firmware still has:
 
@@ -153,7 +154,7 @@ The station is a [LotusRPC](https://github.com/tzijnge/LotusRpc) server on its U
 | Service | Functions and streams |
 |---|---|
 | `input` | `press`, `rotate <steps>`, `button left\|middle\|right` — the same events as the real knob and buttons, so they go through the same limits and fault handling. Like the knob, a press also acknowledges a fault and can switch the heater on. |
-| `status` | `state`, `fault`, `setpoint`, `tip_temperature` (measured and filtered), `duty`, and `all` for all of these in one call |
+| `status` | `all`: state, fault, setpoint, tip temperature (measured and filtered), duty and the cycle and result counts of the hardware measurement loop, all taken at the same moment |
 | `telemetry` | stream `samples`: one sample every 100 ms while started (see below) |
 
 **Code generation.** The server code is generated during every PlatformIO build by `tools/lrpc_generate.py` (`extra_scripts` in `platformio.ini`), into the build directory; nothing generated is committed. The script installs the LotusRPC version pinned in `tools/requirements.txt` in a venv of its own (`.pio/lrpc-venv`, not PlatformIO's own Python, whose packages LotusRPC's pins could conflict with), and only regenerates when the definition or the pin changed. The generated `soldering_station.hpp` is included in the block before `Arduino.h` in `main.cpp` (see [Known build gotchas](#known-build-gotchas)).
@@ -175,8 +176,6 @@ lrpcc input press
 lrpcc input rotate 5
 lrpcc input rotate -- -5
 lrpcc input button left
-lrpcc status state
-lrpcc status tip_temperature
 lrpcc status all
 ```
 

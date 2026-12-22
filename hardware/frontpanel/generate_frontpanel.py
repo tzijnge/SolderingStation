@@ -150,7 +150,7 @@ WIO_HEADER = {
 WIO_FUNCTIONS = {
     3: ("I2C_SDA", "SDA"),          # Wire, Qwiic Twist
     5: ("I2C_SCL", "SCL"),          # Wire, Qwiic Twist
-    16: ("HEATER_PWM", "HEAT"),     # CounterPwmOutput pwmOutput(BCM23)
+    16: ("HEATER_PWM", "HEAT"),     # HeaterPwmOutput pwmOutput(BCM23)
     18: ("TIP_ADC", "TEMP"),        # AdcInput adcInput(A3), A3 = BCM24
     26: ("DBG0", "DBG0"),           # debug connector J4
     32: ("DBG1", "DBG1"),           # debug connector J4

@@ -5,7 +5,7 @@
 #include <etl/string_view.h>
 
 // Detects fault conditions, checked once per measurement cycle (see
-// measureAndResume() in main.cpp), before the new PWM duty is applied, so a
+// onMeasurement() in main.cpp), before the new PWM duty is applied, so a
 // detected fault forces the heater off within the same 100ms cycle it was
 // seen in. Independent of TemperatureController/PID on purpose - this is
 // the last line of defence against a controller bug, bad tuning or a
