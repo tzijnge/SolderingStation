@@ -14,7 +14,13 @@
 class HeaterPwmOutput
 {
 public:
-  explicit HeaterPwmOutput(uint32_t pin_) : pin(pin_) {}
+  // periodCounts_ (2..256) is the PWM period in counts of 120 MHz / 1024 (8.533 us; the
+  // board's clock is about 0.2% fast): the frequency is 117187.5 Hz / periodCounts_,
+  // e.g. 146 counts is about 800 Hz. The Arduino core's default is 256 counts at
+  // 120 MHz / 256 (1831 Hz), which was clearly audible from the tip (issue #34).
+  // After the PWM-off window the restart always begins a new period, so the
+  // window needn't hold a whole number of periods.
+  constexpr HeaterPwmOutput(uint32_t pin_, uint32_t periodCounts_) : pin(pin_), periodCounts(periodCounts_) {}
 
   // Low from the moment it's an output, until the first setDuty().
   void begin() { forceOff(); }
@@ -24,7 +30,7 @@ public:
   // scaled to the PWM period: 255 is fully on.
   void setDuty(uint8_t value)
   {
-    const uint8_t counts = static_cast<uint8_t>((static_cast<uint32_t>(value) * PERIOD_COUNTS + 127) / 255);
+    const uint8_t counts = static_cast<uint8_t>((static_cast<uint32_t>(value) * periodCounts + 127) / 255);
     analogWrite(pin, counts);
     if (!configured)
     {
@@ -42,33 +48,15 @@ public:
   }
 
 private:
-  // PWM frequency = 120 MHz (about 0.2% more on this board) / prescaler /
-  // PERIOD_COUNTS = 120 MHz / 1024 / 146 = about 800 Hz. The core's default
-  // (prescaler 256, 256 counts: 1831 Hz) was clearly audible from the tip; 545 Hz
-  // was less so and 800 Hz the least (issue #34, by ear). The values can be
-  // overridden with -D to compare other frequencies. The restart after the
-  // PWM-off window always begins a new period, so the window needn't hold a whole
-  // number of periods.
-#ifndef HEATER_PWM_PRESCALER
-#define HEATER_PWM_PRESCALER 1024
-#endif
-#ifndef HEATER_PWM_COUNTS
-#define HEATER_PWM_COUNTS 146
-#endif
-  static constexpr uint32_t PERIOD_COUNTS = HEATER_PWM_COUNTS; // at most 256
-  static_assert(PERIOD_COUNTS >= 2 && PERIOD_COUNTS <= 256);
-  static_assert(HEATER_PWM_PRESCALER == 256 || HEATER_PWM_PRESCALER == 1024);
-
   // Replaces the core's prescaler and period (both need TC1 disabled).
   void setPeriod()
   {
-    constexpr uint32_t prescaler = HEATER_PWM_PRESCALER == 256 ? TC_CTRLA_PRESCALER_DIV256 : TC_CTRLA_PRESCALER_DIV1024;
     TC1->COUNT8.CTRLA.bit.ENABLE = 0;
     while (TC1->COUNT8.SYNCBUSY.bit.ENABLE)
     {
     }
-    TC1->COUNT8.CTRLA.reg = TC_CTRLA_MODE_COUNT8 | prescaler;
-    TC1->COUNT8.PER.reg = static_cast<uint8_t>(PERIOD_COUNTS - 1);
+    TC1->COUNT8.CTRLA.reg = TC_CTRLA_MODE_COUNT8 | TC_CTRLA_PRESCALER_DIV1024;
+    TC1->COUNT8.PER.reg = static_cast<uint8_t>(periodCounts - 1);
     while (TC1->COUNT8.SYNCBUSY.bit.PER)
     {
     }
@@ -79,5 +67,6 @@ private:
   }
 
   uint32_t pin;
+  uint32_t periodCounts;
   bool configured = false;
 };
