@@ -28,8 +28,9 @@
 // software at all.
 //
 // A duty written to TC1 at any time applies from the next PWM period (direct
-// CC write, see HeaterPwmOutput); the stop lands at a fixed phase of the PWM
-// period, which cuts the last pulse of each cycle short (~0.27% of the power).
+// CC write, see HeaterPwmOutput). The restart begins a new PWM period; the stop
+// lands at a fixed phase of it, which can cut the last pulse short (see
+// HeaterPwmOutput).
 //
 // If the ADC event never comes, TC1 stays stopped: the heater is off, and the
 // watchdog resets the board because the measurement task never runs (see
@@ -51,8 +52,8 @@ public:
   explicit MeasurementLoop(etl::delegate<void(void)> onResult_) : onResult(onResult_) {}
 
   // Configures TC2, ADC1 and the event system, and makes TC1 start on an event
-  // instead of free-running. TC1 must already be set up by a first
-  // HeaterPwmOutput::setDuty(). Returns a first, blocking reading of
+  // instead of free-running. TC1 must already be set up by
+  // HeaterPwmOutput::begin(). Returns a first, blocking reading of
   // the tip input, to seed the temperature before the loop runs. Nothing runs
   // until start().
   uint16_t begin()

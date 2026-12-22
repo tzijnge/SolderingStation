@@ -29,3 +29,22 @@ designed for a 5 V microcontroller platform, compared to this build, which uses 
 - The cause is outside the ADC and its supply: with an AA cell on A3 and the amplifier disconnected, the spikes were
   absent on USB power alone and nearly absent on a bench supply, and were present with the mains adapter.
 - No firmware change was needed (issue #28, a median of three reads, was closed as superseded).
+
+## 3. Heater PWM frequency (issue #34)
+
+The Arduino core's `analogWrite()` runs TC1 at 120 MHz / 256 / 256 = 1831 Hz, which was clearly audible from the tip.
+The firmware now sets the TC1 prescaler and period itself (`HeaterPwmOutput.h`): prescaler 1024, 146 counts, about
+**800 Hz**. The duty (0..255) is scaled to the period.
+
+- Measured on `BCM23` with a logic analyzer (24 MS/s): 1836 Hz with the core's setup, 546.5 Hz with 215 counts and
+  805 Hz with 146 counts (the board's clock is about 0.2% fast). The PWM-off window is 5.50 ms at every frequency.
+- The restart after the window always begins a new period (the first pulse after the pause is a full pulse). The stop
+  lands at a fixed phase of the period, so it cuts the last pulse short only when the duty is above that phase
+  (about 51%), by at most one pulse (under 1% of the power at full duty; the PID compensates). At 1831 Hz this was
+  about 0.3%.
+- By ear, on the tip: 1831 Hz clearly audible, 545 Hz less and lower, 800 Hz the least (still faintly audible). Not
+  tested above 800 Hz or at 20 kHz and above (more MOSFET switching loss and ringing with the 12 Ω gate resistor).
+- Reading with 800 Hz, station holding 300 °C: raw ADC stdev 2.9 counts, measured temperature 300.0 ±0.3 °C (stdev),
+  no faults. No comparison run at 1831 Hz.
+- HC-2 (soldering on a large ground plane) is inconclusive: the tip socket has a bad contact that causes deep temperature dips. Duty during routine joints was 40-80, with two short spikes to 255 and about 160 that could be the contact or real load.
+- Not measured: the waveform at the heater and the MOSFET gate, and the ADC pin signal on a scope.
