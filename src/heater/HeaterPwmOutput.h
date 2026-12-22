@@ -14,13 +14,7 @@
 class HeaterPwmOutput
 {
 public:
-  // periodCounts_ (2..256) is the PWM period in counts of 120 MHz / 1024 (8.533 us; the
-  // board's clock is about 0.2% fast): the frequency is 117187.5 Hz / periodCounts_,
-  // e.g. 146 counts is about 800 Hz. The Arduino core's default is 256 counts at
-  // 120 MHz / 256 (1831 Hz), which was clearly audible from the tip (issue #34).
-  // After the PWM-off window the restart always begins a new period, so the
-  // window needn't hold a whole number of periods.
-  constexpr HeaterPwmOutput(uint32_t pin_, uint32_t periodCounts_) : pin(pin_), periodCounts(periodCounts_) {}
+  explicit constexpr HeaterPwmOutput(uint32_t pin_) : pin(pin_) {}
 
   // Low from the moment it's an output. Then sets up the timer (TC1 for BCM23/A2,
   // 8-bit PWM) at duty 0 with the configured period, and hands the pin to it.
@@ -35,7 +29,7 @@ public:
   // (0..255) is scaled to the PWM period: 255 is fully on.
   void setDuty(uint8_t value)
   {
-    const uint8_t counts = static_cast<uint8_t>((static_cast<uint32_t>(value) * periodCounts + 127) / 255);
+    const uint8_t counts = static_cast<uint8_t>((static_cast<uint32_t>(value) * PERIOD_COUNTS + 127) / 255);
     analogWrite(pin, counts);
   }
 
@@ -48,6 +42,24 @@ public:
   }
 
 private:
+  // The PWM frequency is fixed at about 800 Hz: TC1 counts at CLOCK_HZ / PRESCALER (the
+  // board's clock is about 0.2% fast), and a period is PERIOD_COUNTS of these counts.
+  // The Arduino core's default is 256 counts at 120 MHz / 256 (1831 Hz), which was
+  // clearly audible from the tip; 545 Hz (215 counts) was less so, 800 Hz the least
+  // (issue #34, by ear; measurements in docs/hardware-modifications.md). The period
+  // is at most 256 counts, so that the duty fits the 8-bit compare register.
+  //
+  // The restart after the PWM-off window (see MeasurementLoop) always begins a new
+  // period, so the window needn't hold a whole number of periods. The stop lands at a
+  // fixed phase of the period (about 51%), so it cuts the last pulse of a cycle short
+  // only when the duty is above that, by at most one pulse (under 1% of the power).
+  static constexpr uint32_t CLOCK_HZ = 120000000;
+  static constexpr uint32_t PRESCALER = 1024; // TC_CTRLA_PRESCALER_DIV1024
+  static constexpr uint32_t PERIOD_COUNTS = 146;
+  static constexpr uint32_t FREQUENCY_HZ = CLOCK_HZ / PRESCALER / PERIOD_COUNTS; // 802
+  static_assert(PERIOD_COUNTS >= 2 && PERIOD_COUNTS <= 256);
+  static_assert(FREQUENCY_HZ >= 500 && FREQUENCY_HZ <= 850);
+
   // Replaces the core's prescaler and period (both need TC1 disabled).
   void setPeriod()
   {
@@ -56,7 +68,7 @@ private:
     {
     }
     TC1->COUNT8.CTRLA.reg = TC_CTRLA_MODE_COUNT8 | TC_CTRLA_PRESCALER_DIV1024;
-    TC1->COUNT8.PER.reg = static_cast<uint8_t>(periodCounts - 1);
+    TC1->COUNT8.PER.reg = static_cast<uint8_t>(PERIOD_COUNTS - 1);
     while (TC1->COUNT8.SYNCBUSY.bit.PER)
     {
     }
@@ -67,5 +79,4 @@ private:
   }
 
   uint32_t pin;
-  uint32_t periodCounts;
 };

@@ -78,9 +78,7 @@ TemperatureDisplay setpointDisplay(tft, 50, TFT_GREEN); // button/encoder contro
 // below, checked by every display task so each only draws on its own
 // screen. See display/Screen.h.
 ActiveScreen activeScreen;
-// About 800 Hz: 120 MHz / 1024 / 146 (see HeaterPwmOutput).
-constexpr uint32_t HEATER_PWM_PERIOD_COUNTS = 146;
-HeaterPwmOutput pwmOutput(BCM23, HEATER_PWM_PERIOD_COUNTS);
+HeaterPwmOutput pwmOutput(BCM23);
 
 // Pauses the heater PWM around each tip temperature sample and delivers the
 // samples, all timed in hardware. Notifies measurementTask (declared below, hence
