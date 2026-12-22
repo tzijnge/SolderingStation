@@ -93,11 +93,9 @@ public:
     // true on every single read for the whole duration of a physical
     // hold, not just once (the Twist's firmware keeps re-asserting it
     // while held - see the INT-line comment above task_request_work()).
-    // Calling onPress() on every one of those reads was harmless for the
-    // old Counter::reset() it used to be bound to (idempotent - resetting
-    // an already-zero counter repeatedly is a no-op), but is not harmless
-    // for StationFsm's Press event (each one flips on/off), so it's
-    // now gated on pressHandled to fire exactly once per hold.
+    // Calling onPress() on every one of those reads would not be harmless
+    // for StationFsm's Press event (each one flips on/off), so it's gated
+    // on pressHandled to fire exactly once per hold.
     twist.isMoved();
     int16_t rawCount = twist.getCount();
     // This board reports clockwise rotation as positive; negate here if

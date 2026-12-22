@@ -10,8 +10,7 @@
 
 // Polls setpoint's value and the station's on/off state once per scheduler
 // round and redraws only when either has changed since the last draw - same
-// "only act on real change" idiom as TipTemperatureDisplayTask/
-// CounterDisplayTask, decoupling the (slow, SPI-bound) redraw from whichever
+// "only act on real change" idiom as TipTemperatureDisplayTask, decoupling the (slow, SPI-bound) redraw from whichever
 // task (a button, the encoder, or the measurement cycle latching a fault)
 // just changed it. Anything but On (Off, Fault) shows the "---" placeholder.
 //

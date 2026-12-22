@@ -87,10 +87,9 @@ void notifyMeasurement();
 MeasurementLoop measurementLoop(etl::delegate<void(void)>::create<notifyMeasurement>());
 
 // The only place the setpoint's value and its 50..430 clamp live. Not
-// driven by PWM directly (contrast with the old Counter this replaces) -
-// temperatureController polls it once per ADC measurement cycle instead
-// (see onMeasurement below); setpointDisplayTask polls it for the redraw
-// (see below).
+// driven by PWM directly - temperatureController polls it once per ADC
+// measurement cycle (see onMeasurement below); setpointDisplayTask polls it
+// for the redraw (see below).
 TemperatureSetpoint setpoint;
 
 // Reports fault conditions each measurement cycle (see onMeasurement
@@ -151,7 +150,7 @@ SetpointDisplayTask setpointDisplayTask(setpoint, stationFsm, setpointDisplay, a
 // 100ms cycle (see measurementLoop above - the PWM is paused around each
 // sample to keep its switching noise out of the reading), converted by tipTemperature into a whole-degree Celsius tip
 // temperature (see temperature/TipTemperature.h for the sensor/amplifier/
-// ADC math). Not built on a Counter/Setpoint-style class - neither a raw
+// ADC math). Not built on a TemperatureSetpoint-style class - neither a raw
 // ADC sample nor a temperature reading has diff/toggle/clamp semantics, so
 // that abstraction doesn't fit here.
 //

@@ -7,9 +7,8 @@
 #include "temperature/TemperatureSetpoint.h"
 #include "temperature/TipTemperature.h"
 
-// RPC service "status": read-only queries of the station's state. Members
-// aren't named after what they hold (setpoint, ...) because the shim's
-// functions already are.
+// RPC service "status": read-only query of the station's state. Members aren't
+// named after what they hold (setpoint, ...) because the shim's function names would clash.
 class StatusService : public rpc::status_shim
 {
 public:
@@ -22,20 +21,18 @@ public:
   }
 
 protected:
-  rpc::StateId state() override { return stationFsm.state(); }
-  rpc::Fault fault() override { return stationFsm.fault(); }
-  int16_t setpoint() override { return temperatureSetpoint.value(); }
-  rpc::Temperatures tip_temperature() override { return {tipTemperature.value(), tipTemperature.filteredValue()}; }
-  uint8_t duty() override { return appliedDuty; }
-  rpc::MeasurementCounts measurement_counts() override
+  rpc::Status all() override
   {
     // results first: a cycle that starts in between then shows as one more cycle than results, never fewer.
     const uint32_t results = measurementLoop.results();
-    return {measurementLoop.cycles(), results};
-  }
-  rpc::Status all() override
-  {
-    return {state(), fault(), setpoint(), tipTemperature.value(), tipTemperature.filteredValue(), duty()};
+    return {stationFsm.state(),
+            stationFsm.fault(),
+            temperatureSetpoint.value(),
+            tipTemperature.value(),
+            tipTemperature.filteredValue(),
+            appliedDuty,
+            measurementLoop.cycles(),
+            results};
   }
 
 private:

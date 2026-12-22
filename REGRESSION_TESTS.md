@@ -7,7 +7,7 @@ Each test has an ID for reference (e.g. in a PR or an issue), the steps, and the
 Useful for many tests:
 
 - **Teleplot** via `tools/telemetry.py` (see the README's "Telemetry / PID tuning" section) plots `setpoint`, `measured`, `duty` and `fault` live.
-- **lrpcc** (see the README's "Remote control (LotusRPC)" section) reads the state (`lrpcc status state`, `fault`, `setpoint`, `tip_temperature`, `duty`) and simulates the knob and buttons. It can't be used while the telemetry script holds the port.
+- **lrpcc** (see the README's "Remote control (LotusRPC)" section) reads the state (`lrpcc status all`) and simulates the knob and buttons. It can't be used while the telemetry script holds the port.
 - **40-pin header:** A3, the tip temperature ADC input, is `BCM24` on pin 18. The nearest GND is pin 20. Pin 17 is 3.3 V, although `variant.h` labels it GND.
 
 ## 1. Startup
@@ -101,7 +101,7 @@ General fault behaviour, checked as part of every fault test below: the heater t
 
 - **TE-1 Teleplot (#24).** Run `python tools/telemetry.py` and open Teleplot.
   Expected: `setpoint` (0 while Off), `measured`, `measuredFiltered`, `measuredAvg`, `duty`, `adcRaw` and `fault` update about 10 times per second. Ctrl+C stops the script with "Stopped".
-- **TE-2 Killed telemetry script (#24).** Start `tools/telemetry.py`, kill it without Ctrl+C (close its terminal), then run `lrpcc status state`.
+- **TE-2 Killed telemetry script (#24).** Start `tools/telemetry.py`, kill it without Ctrl+C (close its terminal), then run `lrpcc status all`.
   Expected: `lrpcc` gets the right answer (the station stopped the stream when the port closed).
 - **TE-3 No client (#24).** Leave the port closed (or open it in a terminal that doesn't read) and use the station normally for a minute.
   Expected: no stalls; display, knob and heating respond as usual.
@@ -111,18 +111,18 @@ General fault behaviour, checked as part of every fault test below: the heater t
 - **RC-1 Build (#24).** Delete `.pio` and build.
   Expected: the build creates `.pio/lrpc-venv`, installs LotusRPC and generates the code without manual steps. A second build doesn't regenerate (no "generating" line). Changing `rpc/soldering_station.lrpc.yaml` regenerates on the next build.
 - **RC-2 Inputs (#24).** With `lrpcc`: from Off `input rotate 5`; then `input rotate -- -5`, `input press`, `input button left`, `input button middle`, `input button right`, and `input rotate 0`.
-  Expected: exactly what the knob and buttons do (IN-1, IN-2, IN-3, IN-8) on the display and in `status state` / `status setpoint`. `rotate 0` does nothing, also from Off.
-- **RC-3 Status (#24).** Compare `status state`, `fault`, `setpoint`, `tip_temperature`, `duty` and `all` with the display and Teleplot, Off and On while heating.
+  Expected: exactly what the knob and buttons do (IN-1, IN-2, IN-3, IN-8) on the display and in `status all`. `rotate 0` does nothing, also from Off.
+- **RC-3 Status (#24).** Compare `status all` with the display and Teleplot, Off and On while heating.
   Expected: they match.
 - **RC-4 Faults over RPC (#24).** During a fault from section 6: `input rotate 5`, then `input press` while the condition is still present, then after it's gone.
-  Expected: as with the knob — rotate is ignored, the press is refused while the condition is present and acknowledges the fault (to Off) once it's gone. `status fault` shows the latched fault until then.
+  Expected: as with the knob — rotate is ignored, the press is refused while the condition is present and acknowledges the fault (to Off) once it's gone. `status all` shows the latched fault until then.
 
 ## 11. Watchdog and power-up
 
 The hardware watchdog resets the board when the 100 ms measurement cycle hasn't run to the end for 512 ms (#4). `BCM23` is the heater PWM pin (physical pin 16 on the 40-pin header).
 
 - **WD-1 Hang resets the board and the heater goes off (#4) (self-test build).** Upload the `seeed_wio_terminal_wdt_selftest` environment (PlatformIO sidebar: select that env, then Upload): the left button hangs the program. From cold, set 300 °C and switch on, and while the heater is at full power (heating up) press the left button. Optional: a scope or meter on `BCM23`.
-  Expected: within about half a second the board resets, and the display restarts. The fault screen shows "Program hung (watchdog reset)" with two beeps (no startup beep), `duty` is 0 (`lrpcc status duty`) and the tip cools. `BCM23` is low from the reset on. A knob press acknowledges the fault and lands in Off.
+  Expected: within about half a second the board resets, and the display restarts. The fault screen shows "Program hung (watchdog reset)" with two beeps (no startup beep), `duty` is 0 (`lrpcc status all`) and the tip cools. `BCM23` is low from the reset on. A knob press acknowledges the fault and lands in Off.
 - **WD-2 Other resets are not reported (#4).** Normal firmware. Press the reset button once, and power-cycle once.
   Expected: after each, one startup beep and the main screen in Off, no fault.
 - **WD-3 Panic doesn't reset (#4) (code change).** With the PA-1 change in place, cause the panic and leave the panic screen up for 10 s.
@@ -140,7 +140,7 @@ The heater PWM is paused for about 5.5 ms each 100 ms cycle around the tip tempe
   Expected: every pause is 5.5 ms ±10 µs (the last pulse before it is shortened to a few µs by the stop), repeating every 100 ms (99.99 ms measured in the spike).
 - **ML-2 Busy (#33).** Same capture, while turning the knob back and forth continuously (setpoint redraws), now and then pressing the middle button, with the telemetry stream running (`tools/telemetry.py`) and an `lrpcc` call every few seconds.
   Expected: the same numbers as ML-1: no pause longer or shorter than 5.5 ms ±10 µs.
-- **ML-3 No missed or doubled pauses (#33).** Station On at 300 °C, display and telemetry running. Run `lrpcc status measurement_counts` at the start, and again after 10 minutes (close the telemetry script first, it holds the port).
+- **ML-3 No missed or doubled pauses (#33).** Station On at 300 °C, display and telemetry running. Run `lrpcc status all` (`cycles` and `results`) at the start, and again after 10 minutes (close the telemetry script first, it holds the port).
   Expected: `cycles` grew by about 6000 (10 min / 100 ms), `results` by the same amount (or one less at most, if a cycle was under way when it was read), and `cycles - results` stays 0 or 1 at both readings.
 - **ML-4 Control still works (#33).** Heat from cold to 350 °C and hold it, then solder a joint on a large ground plane (HC-1, HC-2); on the logic analyzer the duty changes show up from the next PWM period.
   Expected: the same behaviour as before the hardware loop: no faults, overshoot of a few degrees at most, `duty` stays well below 200 under load, and the tip temperature updates every cycle.

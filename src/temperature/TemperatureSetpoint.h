@@ -6,13 +6,13 @@
 // it's tracked. Whether the heater actually runs is not this class's
 // concern: that's StationFsm's state (On/Off/Fault), which also decides
 // when diffSteps() gets called at all. Plain class, not an
-// etl::delegate_observable like the old Counter: nothing needs push
+// etl::delegate_observable: nothing needs push
 // notification, SetpointDisplayTask and TemperatureController each poll
 // value() on their own cadence instead (same idiom as TipTemperature).
 //
 // diffSteps() is called (via StationFsm) for producers (EncoderTask, button
 // NotifyTasks) that don't know the current value, its clamp, or the step
-// size - they just report "N steps", same shape as the old Counter::diff().
+// size - they just report "N steps".
 class TemperatureSetpoint
 {
 public:
