@@ -28,8 +28,9 @@
 // software at all.
 //
 // A duty written to TC1 at any time applies from the next PWM period (direct
-// CC write, see HeaterPwmOutput); the stop lands at a fixed phase of the PWM
-// period, which cuts the last pulse of each cycle short (~0.27% of the power).
+// CC write, see HeaterPwmOutput). The restart begins a new PWM period; the stop
+// lands at a fixed phase of it (about 51% at 800 Hz), which cuts the last pulse
+// of a cycle short only when the duty is above that phase (under 1% of the power).
 //
 // If the ADC event never comes, TC1 stays stopped: the heater is off, and the
 // watchdog resets the board because the measurement task never runs (see

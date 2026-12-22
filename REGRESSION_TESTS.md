@@ -56,6 +56,8 @@ Useful for many tests:
   Expected: 350 °C reached in about 5 s, overshoot of a few degrees at most, and a stable reading at the setpoint within a few seconds. The overshoot depends on the tip: the PID gains were tuned for the original tip, and a different tip (measured with a new one: about 30 °C, from a faster rise and more thermal lag) needs its own tuning.
 - **HC-2 Holding under load.** At 330–350 °C, solder joints on a large ground plane.
   Expected: the temperature recovers to the setpoint after each joint. `duty` stays well below 200 (measured: peaks around 110).
+- **HC-4 PWM frequency (#34).** Logic analyzer on `BCM23` with the station heating and holding 300 °C, and listen to the tip.
+  Expected: PWM frequency about 800 Hz (period about 1.25 ms), the PWM-off window still 5.5 ms ±10 µs (ML-1), the first pulse after each pause is a full pulse, and the tone from the tip is no louder than at 545 Hz (faint at most).
 - **HC-3 Heater off while Off.** Turn the station Off while hot.
   Expected: `duty` drops to 0 at once and the tip cools.
 
