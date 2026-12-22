@@ -7,7 +7,7 @@
 #include <array>
 #include <stdint.h>
 
-#include <LovyanGFX.hpp>
+#include <lvgl.h>
 
 namespace WarningSign
 {
@@ -15,19 +15,18 @@ namespace WarningSign
 inline constexpr int32_t WIDTH = 104;
 inline constexpr int32_t HEIGHT = 94;
 
-// 16-colour palette image: each pixel is a 4-bit index into PALETTE.
-inline constexpr lgfx::color_depth_t DEPTH = lgfx::palette_4bit;
-
+// 16-colour palette image in LVGL's indexed format (I4): the palette (16 x B, G, R, A) first,
+// then the 4-bit indices, row-major, first pixel in the most significant bits, no padding between rows
+// (the width is a whole number of bytes).
+//
 // The data tables keep their generated layout (rows of fixed width) rather
 // than the repo's .clang-format style.
 // clang-format off
-inline constexpr std::array<lgfx::rgb565_t, 16> PALETTE{{
-    0xFFFF, 0xFF1C, 0xF5F7, 0xFC92, 0xA534, 0xFA69, 0xF8A2, 0x4228,
-    0xF800, 0xE800, 0xC800, 0xB000, 0x8000, 0x5000, 0x1000, 0x0000,
-}};
-
-// Row-major, first pixel in the most significant bits, no padding between rows.
-inline constexpr std::array<uint8_t, 4888> PIXELS{{
+inline constexpr std::array<uint8_t, 4952> DATA{{
+    0xFF, 0xFF, 0xFF, 0xFF, 0xE7, 0xE3, 0xFF, 0xFF, 0xBD, 0xBE, 0xF7, 0xFF, 0x94, 0x92, 0xFF, 0xFF,
+    0xA5, 0xA6, 0xA5, 0xFF, 0x4A, 0x4D, 0xFF, 0xFF, 0x10, 0x14, 0xFF, 0xFF, 0x42, 0x45, 0x42, 0xFF,
+    0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0xEF, 0xFF, 0x00, 0x00, 0xCE, 0xFF, 0x00, 0x00, 0xB5, 0xFF,
+    0x00, 0x00, 0x84, 0xFF, 0x00, 0x00, 0x52, 0xFF, 0x00, 0x00, 0x10, 0xFF, 0x00, 0x00, 0x00, 0xFF,
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xED, 0xCA, 0x88, 0x88, 0xAB, 0xDF, 0xFF, 0xFF, 0xFF,
     0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
@@ -337,10 +336,19 @@ inline constexpr std::array<uint8_t, 4888> PIXELS{{
 }};
 // clang-format on
 
-// Draws the image with its top-left corner at (x, y).
-inline void draw(LGFX &tft, int32_t x, int32_t y)
-{
-  tft.pushImage(x, y, WIDTH, HEIGHT, PIXELS.data(), DEPTH, PALETTE.data());
-}
+// Constant-initialised, so it lives in flash. Use with lv_image_set_src(image, &WarningSign::IMAGE).
+inline constexpr lv_image_dsc_t IMAGE = {
+    .header = {.magic = LV_IMAGE_HEADER_MAGIC,
+               .cf = LV_COLOR_FORMAT_I4,
+               .flags = 0,
+               .w = 104,
+               .h = 94,
+               .stride = 52,
+               .reserved_2 = 0},
+    .data_size = 4952,
+    .data = DATA.data(),
+    .reserved = nullptr,
+    .reserved_2 = nullptr,
+};
 
 } // namespace WarningSign

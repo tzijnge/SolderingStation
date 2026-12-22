@@ -38,11 +38,13 @@ stateDiagram-v2
 
 **Unhandled events.** Every state lists the events it handles. An event that reaches a state without a handler for it is a programming error. That state's `on_event_unknown()` calls `panic()` ([src/system/Panic.h](../src/system/Panic.h)), which:
 1. turns the heater off and stops the software timers;
-2. shows the event and the state on the display and over serial;
+2. shows the event and the state on the display (drawn straight to the display driver, not through LVGL, after waiting for a strip of LVGL's still in flight) and over serial;
 3. turns the Qwiic Twist LED red;
 4. reboots on the next encoder press.
 
 `panic()` never returns to the scheduler, so it's drawn as a pseudo-state outside the FSM.
+
+LVGL assertions and a full LVGL heap end in `panic()` too (title "LVGL assertion" with the file and line, or "LVGL: out of memory").
 
 | Event | Producer |
 |---|---|

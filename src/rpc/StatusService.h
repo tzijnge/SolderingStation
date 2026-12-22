@@ -2,8 +2,10 @@
 
 #include <soldering_station.hpp>
 
+#include "display/LvglDisplay.h"
 #include "measurement/MeasurementLoop.h"
 #include "station/StationFsm.h"
+#include "system/StackMonitor.h"
 #include "temperature/TemperatureSetpoint.h"
 #include "temperature/TipTemperature.h"
 
@@ -14,9 +16,9 @@ class StatusService : public rpc::status_shim
 public:
   StatusService(const StationFsm &stationFsm_, const TemperatureSetpoint &temperatureSetpoint_,
                 const TipTemperature &tipTemperature_, const uint8_t &appliedDuty_,
-                const MeasurementLoop &measurementLoop_)
+                const MeasurementLoop &measurementLoop_, LvglDisplay &display_)
       : stationFsm(stationFsm_), temperatureSetpoint(temperatureSetpoint_), tipTemperature(tipTemperature_),
-        appliedDuty(appliedDuty_), measurementLoop(measurementLoop_)
+        appliedDuty(appliedDuty_), measurementLoop(measurementLoop_), lvglDisplay(display_)
   {
   }
 
@@ -35,10 +37,18 @@ protected:
             results};
   }
 
+  rpc::DisplayStats display() override
+  {
+    const LvglDisplay::Stats stats = lvglDisplay.readStats();
+    return {stats.sliceMaxUs, stats.dmaWaitMaxUs,      stats.heapUsedMax,
+            stats.heapTotal,  StackMonitor::usedMax(), StackMonitor::total()};
+  }
+
 private:
   const StationFsm &stationFsm;
   const TemperatureSetpoint &temperatureSetpoint;
   const TipTemperature &tipTemperature;
   const uint8_t &appliedDuty;
   const MeasurementLoop &measurementLoop;
+  LvglDisplay &lvglDisplay;
 };

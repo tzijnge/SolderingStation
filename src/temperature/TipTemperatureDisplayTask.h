@@ -24,10 +24,10 @@
 // 249.5/250.5 rounding boundaries all the time.
 //
 // Used once per screen that shows the tip temperature (Main and Fault, each
-// with its own TemperatureDisplay); only draws while its own screen is
-// active. invalidate() forces a redraw - ScreenManager calls it after
-// switching to that screen, since the cleared panel no longer shows
-// lastDrawnValue.
+// with its own TemperatureDisplay); only updates its widgets while its own
+// screen is active. A screen keeps its widgets (and their text) while it's
+// not showing, so after a switch back this task just catches up with
+// whatever changed meanwhile.
 class TipTemperatureDisplayTask : public etl::task
 {
 public:
@@ -37,8 +37,6 @@ public:
         activeScreen(activeScreen_), screen(screen_)
   {
   }
-
-  void invalidate() { lastDrawnValue = INT16_MIN; }
 
   uint32_t task_request_work() const override
   {

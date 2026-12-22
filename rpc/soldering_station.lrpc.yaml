@@ -62,6 +62,24 @@ services:
           - { name: cycles, type: uint32_t }
           - { name: results, type: uint32_t }
 
+      # What the display costs (memory and time). The times are the longest
+      # since the previous call (read-and-clear: call once, run a scenario,
+      # call again); the memory figures are high-water marks since boot.
+      - name: display
+        returns_alias: DisplayStats
+        returns:
+          # Longest lv_timer_handler() call: how long the display task holds up
+          # the other tasks.
+          - { name: slice_max_us, type: uint32_t }
+          # Longest wait for a DMA transfer of a strip to the display.
+          - { name: dma_wait_max_us, type: uint32_t }
+          # LVGL's own heap: most used, and its size.
+          - { name: heap_used_max, type: uint32_t }
+          - { name: heap_total, type: uint32_t }
+          # Stack: deepest use, and the space between the heap and the stack top.
+          - { name: stack_used_max, type: uint32_t }
+          - { name: stack_total, type: uint32_t }
+
   - name: telemetry
     streams:
       # One sample per 100 ms measurement cycle while started.
