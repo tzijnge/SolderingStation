@@ -38,6 +38,7 @@
 #include "display/MainScreen.h"
 #include "display/Screen.h"
 #include "display/ScreenManager.h"
+#include "measurement/MeasurementLoop.h"
 #include "rpc/InputService.h"
 #include "rpc/RpcServer.h"
 #include "rpc/StatusService.h"
@@ -79,14 +80,20 @@ TemperatureDisplay setpointDisplay(tft, 50, TFT_GREEN); // button/encoder contro
 ActiveScreen activeScreen;
 CounterPwmOutput pwmOutput(BCM23);
 
+// Pauses the heater PWM around each tip temperature sample and delivers the
+// samples, all timed in hardware. Notifies measurementTask (declared below, hence
+// the forward-declared notifyMeasurement()) from its result-ready interrupt.
+void notifyMeasurement();
+MeasurementLoop measurementLoop(etl::delegate<void(void)>::create<notifyMeasurement>());
+
 // The only place the setpoint's value and its 50..430 clamp live. Not
 // driven by PWM directly (contrast with the old Counter this replaces) -
 // temperatureController polls it once per ADC measurement cycle instead
-// (see measureAndResume below); setpointDisplayTask polls it for the redraw
+// (see onMeasurement below); setpointDisplayTask polls it for the redraw
 // (see below).
 TemperatureSetpoint setpoint;
 
-// Reports fault conditions each measurement cycle (see measureAndResume
+// Reports fault conditions each measurement cycle (see onMeasurement
 // below); stationFsm latches them.
 SafetyMonitor safetyMonitor;
 
@@ -141,9 +148,8 @@ SetpointDisplayTask setpointDisplayTask(setpoint, stationFsm, setpointDisplay, a
 
 // Raw 12-bit ADC reading (0..4095, VDDANA/3.3V reference - both are this
 // board's defaults) on A3/BCM24/40-pin header pin 18, sampled once per
-// 100ms cycle (see pauseForMeasurement/measureAndResume below - PWM is
-// paused around each sample to keep its switching noise out of the
-// reading), converted by tipTemperature into a whole-degree Celsius tip
+// 100ms cycle (see measurementLoop above - the PWM is paused around each
+// sample to keep its switching noise out of the reading), converted by tipTemperature into a whole-degree Celsius tip
 // temperature (see temperature/TipTemperature.h for the sensor/amplifier/
 // ADC math). Not built on a Counter/Setpoint-style class - neither a raw
 // ADC sample nor a temperature reading has diff/toggle/clamp semantics, so
@@ -153,14 +159,14 @@ SetpointDisplayTask setpointDisplayTask(setpoint, stationFsm, setpointDisplay, a
 // other tasks) polls tipTemperature and redraws on its own turn in the
 // scheduler - deliberately decoupled from onAdcSample() itself, since
 // that redraw is a slow (~17ms, see project notes) SPI write and
-// measureAndResume() needs pwmOutput.resume() to run right after
-// sampling, not after whatever a redraw happens to cost that cycle.
+// onMeasurement() should run promptly after each sample, not after whatever a
+// redraw happens to cost that cycle.
 TemperatureDisplay temperatureDisplay(tft, 148, TFT_MAGENTA);
 TipTemperature tipTemperature;
-AdcInput adcInput(A3);
+AdcInput adcInput;
 
 // Turns (setpoint, tipTemperature) into a PWM duty each measurement cycle
-// (see measureAndResume below) via br3ttb/Arduino-PID-Library - see
+// (see onMeasurement below) via br3ttb/Arduino-PID-Library - see
 // TemperatureController.h for the on/off handling and why compute()'s
 // 100ms cadence matters. Kp/Ki/Kd are placeholders: this project has no
 // characterized plant model (heater wattage, thermal mass, sensor lag), so
@@ -184,38 +190,29 @@ struct SysTickGuard
   ~SysTickGuard() { NVIC_EnableIRQ(SysTick_IRQn); }
 };
 
-// A 100ms repeating PWM-pause, a 5ms one-shot ADC measurement, a 100ms
-// repeating telemetry sample and a 100ms one-shot beeper step (see
-// pauseForMeasurement/measureAndResume/telemetryTask below, and Beeper) -
-// this is just where this project's software timers live. tick() is called
+// A 100ms repeating telemetry sample and a 100ms one-shot beeper step (see
+// telemetryTask below, and Beeper) - this is just where this project's
+// software timers live. The measurement cycle is not one of them: it runs in
+// hardware (see measurementLoop). tick() is called
 // with a 1ms count from sysTickHook() below, so periods registered on this
 // are in milliseconds.
-etl::callback_timer_interrupt<4, SysTickGuard> swTimer;
+etl::callback_timer_interrupt<2, SysTickGuard> swTimer;
 
 etl::timer::id::type beeperTimerId; // assigned once in setup()
 void startBeeperTimer() { swTimer.start(beeperTimerId); }
 
-// pwmOutput switching is a noise source for the ADC reading, so each
-// measurement cycle pauses it first: a 100ms repeating timer pauses PWM
-// and arms a 5ms one-shot (registered once in setup(), non-repeating,
-// just re-started here each cycle) to give the switching noise time to
-// settle before the actual sample is taken and PWM resumed.
-etl::timer::id::type measureTimerId; // assigned once in setup()
-
-// The duty measureAndResume() applied in the previous cycle - the next
+// The duty onMeasurement() applied in the previous cycle - the next
 // cycle's sample is the response to it, which is what safetyMonitor's
 // thermal runaway check needs. Also reported over RPC (status and
 // telemetry services below).
 uint8_t appliedDuty = 0;
 
-auto pauseForMeasurement = []()
+// One run per measurement cycle, as a task after the hardware has taken the
+// sample (and restarted the PWM already): the new duty applies from the next
+// PWM period after it is written below.
+auto onMeasurement = []()
 {
-  pwmOutput.pause();
-  swTimer.start(measureTimerId);
-};
-auto measureAndResume = []()
-{
-  adcInput.sample();
+  adcInput.publish(measurementLoop.result());
   SafetyMonitor::Fault fault = safetyMonitor.check(tipTemperature.value(), appliedDuty);
   if (fault != SafetyMonitor::Fault::None)
   {
@@ -232,14 +229,11 @@ auto measureAndResume = []()
     duty = 0;
   }
   appliedDuty = duty;
-  // Still paused here - onCounterChanged() only updates lastValue without
-  // writing to the pin (see CounterPwmOutput::pause()), so the new duty
-  // takes effect exactly when resume() un-pauses it below.
   pwmOutput.onCounterChanged(duty);
-  pwmOutput.resume();
   // The only place the watchdog is fed, and the last statement: it proves the
   // whole measurement cycle (sample, safety check, PID, PWM update) ran to the
-  // end. If the program hangs anywhere, the board resets within 512 ms and the
+  // end. If the program hangs anywhere (or the hardware stops delivering
+  // samples, which leaves the PWM stopped), the board resets within 512 ms and the
   // heater pin goes low. Never feed it from an interrupt - see Watchdog.h.
   Watchdog::feed();
 };
@@ -253,18 +247,17 @@ auto notifyLeftButton = etl::delegate<void(void)>::create<NotifyTask, &NotifyTas
 auto notifyMiddleButton = etl::delegate<void(void)>::create<NotifyTask, &NotifyTask::notify>(middleButtonTask);
 auto notifyRightButton = etl::delegate<void(void)>::create<NotifyTask, &NotifyTask::notify>(rightButtonTask);
 InputService inputService(rotate, press, notifyLeftButton, notifyMiddleButton, notifyRightButton);
-StatusService statusService(stationFsm, setpoint, tipTemperature, appliedDuty);
+StatusService statusService(stationFsm, setpoint, tipTemperature, appliedDuty, measurementLoop);
 TelemetryService telemetryService(Serial, stationFsm, setpoint, tipTemperature, appliedDuty);
 RpcServer rpcServer(Serial);
 
 // Telemetry samples go out from a task on their own 100ms timer rather than
-// inline in measureAndResume(): Serial writes can block (up to 70ms per
-// packet if the PC isn't reading), and measureAndResume() needs
-// pwmOutput.resume() to run promptly and predictably every cycle - same
-// reasoning as why display redraws are decoupled from it (see
-// TipTemperatureDisplayTask).
-NotifyTask pwmPauseTask(pauseForMeasurement);
-NotifyTask adcSampleTask(measureAndResume);
+// inline in onMeasurement(): Serial writes can block (up to 70ms per
+// packet if the PC isn't reading), and onMeasurement() should run promptly
+// every cycle - same reasoning as why display redraws are decoupled from it
+// (see TipTemperatureDisplayTask).
+NotifyTask measurementTask(onMeasurement);
+void notifyMeasurement() { measurementTask.notify(); }
 NotifyTask
     telemetryTask(etl::delegate<void(void)>::create<TelemetryService, &TelemetryService::sendSample>(telemetryService));
 NotifyTask beeperTask(etl::delegate<void(void)>::create<Beeper, &Beeper::onTimer>(beeper));
@@ -289,18 +282,18 @@ ScreenManager screenManager(tft, stationFsm, activeScreen, mainScreen, faultScre
 // temperatureController and pwmOutput aren't scheduler tasks at all - each
 // update happens synchronously, inline, as part of the producing task's
 // task_process_work() call.
-etl::scheduler<etl::scheduler_policy_sequential_single, 13> scheduler;
+etl::scheduler<etl::scheduler_policy_sequential_single, 12> scheduler;
 
 // See system/Panic.h. Runs inside whichever task hit the error and never
 // returns to the scheduler, so no other task (display redraws, the
-// measurement cycle that would resume PWM) runs again before the reboot.
+// measurement that updates the duty) runs again before the reboot.
 void panic(etl::string_view title, etl::string_view detail)
 {
-  // Heater off first, before anything that could itself go wrong. Stopping
-  // swTimer as well keeps the PWM-pause/measure timers from even queueing
-  // work - not strictly needed (the scheduler never runs again), but it
-  // leaves nothing that could touch the PWM pin.
-  pwmOutput.pause();
+  // Heater off first, before anything that could itself go wrong: the
+  // measurement loop stops for good (nothing can restart the PWM), and the pin
+  // is taken from the timer and driven low.
+  measurementLoop.stop();
+  pwmOutput.forceOff();
   swTimer.enable(false);
   // With swTimer stopped, a beep in progress would never be turned off.
   analogWrite(WIO_BUZZER, 0);
@@ -395,6 +388,10 @@ extern "C" int sysTickHook(void)
   swTimer.tick(1);
   return 0;
 }
+
+// The two interrupts of the hardware measurement loop (see MeasurementLoop.h).
+extern "C" void TC2_Handler(void) { measurementLoop.onCycleStart(); }
+extern "C" void ADC1_1_Handler(void) { measurementLoop.onResultReady(); }
 
 void setup()
 {
@@ -491,23 +488,16 @@ void setup()
   stationFsm.start();
   setpointDisplay.begin(); // draws the static degree-C suffix once
 
-  analogReadResolution(12);   // 0..4095 instead of the default 10-bit 0..1023
   temperatureDisplay.begin(); // draws the static degree-C suffix once
   adcInput.add_observer(
       etl::delegate<void(uint16_t)>::create<TipTemperature, &TipTemperature::onAdcSample>(tipTemperature));
-  adcInput.sample(); // seeds tipTemperature; temperatureDisplayTask's first poll draws the initial number
-
-  // Registered but not started - only re-started by pauseForMeasurement,
-  // repeating=false so it fires exactly once per arm.
-  measureTimerId = swTimer.register_timer(
-      etl::delegate<void(void)>::create<NotifyTask, &NotifyTask::notify>(adcSampleTask), 5U, false);
-
-  etl::timer::id::type pwmPauseTimerId = swTimer.register_timer(
-      etl::delegate<void(void)>::create<NotifyTask, &NotifyTask::notify>(pwmPauseTask), 100U, true);
-  swTimer.start(pwmPauseTimerId);
+  // Seeds tipTemperature; temperatureDisplayTask's first poll draws the initial number.
+  // Sets up (not starts) the hardware measurement loop, which takes over TC1
+  // (the heater PWM, set up by the onCounterChanged(0) call at the top).
+  adcInput.publish(measurementLoop.begin());
 
   // Drives telemetryTask - see there for why this is a separate task/timer
-  // rather than being inline in measureAndResume().
+  // rather than being inline in onMeasurement().
   etl::timer::id::type telemetryTimerId = swTimer.register_timer(
       etl::delegate<void(void)>::create<NotifyTask, &NotifyTask::notify>(telemetryTask), 100U, true);
   swTimer.start(telemetryTimerId);
@@ -524,8 +514,7 @@ void setup()
   scheduler.add_task(rightButtonTask);
   scheduler.add_task(rpcServer);
   scheduler.add_task(setpointDisplayTask);
-  scheduler.add_task(pwmPauseTask);
-  scheduler.add_task(adcSampleTask);
+  scheduler.add_task(measurementTask);
   scheduler.add_task(telemetryTask);
   scheduler.add_task(beeperTask);
   scheduler.add_task(temperatureDisplayTask);
@@ -553,8 +542,9 @@ void setup()
   // Last in setup(), after everything slow and everything that can block
   // (display, I2C, "Qwiic Twist not found" above) - from here, the
   // measurement cycle must run at least every 512 ms. The first feed comes
-  // from the first measureAndResume(), ~100 ms into loop().
+  // from the first onMeasurement(), ~100 ms into loop().
   Watchdog::begin();
+  measurementLoop.start();
 }
 
 void loop()

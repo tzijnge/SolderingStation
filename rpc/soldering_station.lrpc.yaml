@@ -68,6 +68,13 @@ services:
       - name: duty
         returns:
           - { name: value, type: uint8_t }
+      # Measurement cycles started and results delivered since boot (hardware
+      # loop, see MeasurementLoop.h). Equal, or one apart while a cycle is under way.
+      - name: measurement_counts
+        returns_alias: MeasurementCounts
+        returns:
+          - { name: cycles, type: uint32_t }
+          - { name: results, type: uint32_t }
       # All of the above in one call, taken at the same moment.
       - name: all
         returns_alias: Status

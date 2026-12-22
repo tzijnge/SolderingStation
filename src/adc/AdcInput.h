@@ -3,18 +3,13 @@
 #include <Arduino.h>
 #include <etl/delegate_observable.h>
 
-// Reads pin_ and notifies observers of the raw ADC value (0..4095 at
-// 12-bit resolution - see analogReadResolution(12) in setup()) whenever
-// sample() is called. Doesn't decide when to sample itself - driven
-// externally (see the 100ms timer wired up in main.cpp), same as Counter
-// doesn't decide when it's diffed/reset.
+// Notifies observers of the raw ADC value (0..4095 at 12-bit resolution)
+// whenever publish() is called. Doesn't read the ADC or decide when itself:
+// the readings come from measurement/MeasurementLoop.h, hardware-timed once
+// per 100ms cycle (main.cpp hands each one to publish() from the measurement
+// task), same as Counter doesn't decide when it's diffed/reset.
 class AdcInput : public etl::delegate_observable<uint16_t, 1>
 {
 public:
-  explicit AdcInput(uint32_t pin_) : pin(pin_) {}
-
-  void sample() { notify_observers(analogRead(pin)); }
-
-private:
-  uint32_t pin;
+  void publish(uint16_t value) { notify_observers(value); }
 };

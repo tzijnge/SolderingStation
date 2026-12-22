@@ -53,7 +53,7 @@ Useful for many tests:
 ## 5. Heater control
 
 - **HC-1 Heat-up.** From cold, set 350 °C and switch on.
-  Expected: 350 °C reached in about 5 s, overshoot of a few degrees at most, and a stable reading at the setpoint within a few seconds.
+  Expected: 350 °C reached in about 5 s, overshoot of a few degrees at most, and a stable reading at the setpoint within a few seconds. The overshoot depends on the tip: the PID gains were tuned for the original tip, and a different tip (measured with a new one: about 30 °C, from a faster rise and more thermal lag) needs its own tuning.
 - **HC-2 Holding under load.** At 330–350 °C, solder joints on a large ground plane.
   Expected: the temperature recovers to the setpoint after each joint. `duty` stays well below 200 (measured: peaks around 110).
 - **HC-3 Heater off while Off.** Turn the station Off while hot.
@@ -63,7 +63,7 @@ Useful for many tests:
 
 General fault behaviour, checked as part of every fault test below: the heater turns off immediately (`duty` 0), the fault screen shows the fault's message, the warning sign, the live tip temperature and "Press knob to reset", and the station beeps twice. Turning the knob is ignored. A knob press acknowledges the fault and lands in Off, and heating again takes a second press.
 
-- **SF-1 Over-temperature (#1) (code change).** In `measureAndResume()` (`main.cpp`), temporarily add `(digitalRead(WIO_KEY_A) == LOW ? 500.0f : 0.0f)` to the temperature passed to `safetyMonitor.check()`, so holding the right button fakes a tip above the limit. Station On, hold the right button.
+- **SF-1 Over-temperature (#1) (code change).** In `onMeasurement()` (`main.cpp`), temporarily add `(digitalRead(WIO_KEY_A) == LOW ? 500.0f : 0.0f)` to the temperature passed to `safetyMonitor.check()`, so holding the right button fakes a tip above the limit. Station On, hold the right button.
   Expected: "Tip above 450C or missing" at once (within one 100 ms cycle).
 - **SF-2 Over-temperature stays latched (#1) (code change).** Continue from SF-1.
   1. Keep holding the right button and press the knob. Expected: the acknowledgement is refused, and the fault screen stays.
@@ -131,3 +131,20 @@ The hardware watchdog resets the board when the 100 ms measurement cycle hasn't 
   Expected: the driver waits forever for the clock, the watchdog resets the board within 512 ms, and the next `setup()` shows "Program hung (watchdog reset)" in red on the screen, and then hangs in `twist.begin()` while SCL is still grounded (black screen apart from that text). The heater stays off. After releasing SCL, "Qwiic Twist not found!" appears below the text, as in ST-2. After a reset, the station is back to normal and doesn't show the message again (see WD-2). Until #31 is done, a stuck bus at boot is not handled any better than that.
 - **WD-5 Heater stays off in bootloader mode (#4).** 12 V on, tip inserted, station On at 300 °C. Double-tap the reset slider so the board enters bootloader mode (the pin floats there).
   Expected: the tip cools: the pull-down on the heater MOSFET's gate keeps the heater off with the pin floating.
+
+## 12. Measurement loop (hardware PWM pause)
+
+The heater PWM is paused for about 5.5 ms each 100 ms cycle around the tip temperature sample, timed in hardware (#33, `MeasurementLoop.h`). Measure with a logic analyzer (e.g. Saleae) on `BCM23` (physical pin 16 on the 40-pin header; the controller board's J3 may stay connected, with the 12 V supply off) and GND. At a duty around 50% the pause is the one gap longer than a PWM period (about 0.55 ms) that repeats every 100 ms. Use a setpoint where the duty stays between about 20% and 80%, e.g. hold the tip near 300 °C, or force a duty in a test build.
+
+- **ML-1 Quiet (#33).** Setpoint 300 °C, station On, nothing touched, capture at least 1 minute.
+  Expected: every pause is 5.5 ms ±10 µs (the last pulse before it is shortened to a few µs by the stop), repeating every 100 ms (99.99 ms measured in the spike).
+- **ML-2 Busy (#33).** Same capture, while turning the knob back and forth continuously (setpoint redraws), now and then pressing the middle button, with the telemetry stream running (`tools/telemetry.py`) and an `lrpcc` call every few seconds.
+  Expected: the same numbers as ML-1: no pause longer or shorter than 5.5 ms ±10 µs.
+- **ML-3 No missed or doubled pauses (#33).** Station On at 300 °C, display and telemetry running. Run `lrpcc status measurement_counts` at the start, and again after 10 minutes (close the telemetry script first, it holds the port).
+  Expected: `cycles` grew by about 6000 (10 min / 100 ms), `results` by the same amount (or one less at most, if a cycle was under way when it was read), and `cycles - results` stays 0 or 1 at both readings.
+- **ML-4 Control still works (#33).** Heat from cold to 350 °C and hold it, then solder a joint on a large ground plane (HC-1, HC-2); on the logic analyzer the duty changes show up from the next PWM period.
+  Expected: the same behaviour as before the hardware loop: no faults, overshoot of a few degrees at most, `duty` stays well below 200 under load, and the tip temperature updates every cycle.
+- **ML-5 Hang still resets with the heater off (#33, #4).** WD-1 (the self-test build).
+  Expected: as in WD-1. While the program hangs, the PWM keeps being paused and restarted by hardware, so the heater can still be on until the watchdog resets after about 0.5 s; `BCM23` is low after the reset.
+- **ML-6 Panic leaves the heater off (#33) (code change).** With the PA-1 change in place, cause the panic with the heater at high duty.
+  Expected: `BCM23` goes low at once and stays low (no more PWM pulses on the logic analyzer, also not after the 100 ms cycle), until the reboot.

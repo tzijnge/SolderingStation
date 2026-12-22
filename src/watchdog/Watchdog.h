@@ -14,7 +14,7 @@
 // need to feed it.
 //
 // Feed it only from code that proves the control loop is alive (see
-// measureAndResume() in main.cpp), never from an interrupt: SysTick, USB and
+// onMeasurement() in main.cpp), never from an interrupt: SysTick, USB and
 // the encoder interrupt all keep running when the main loop is stuck, and would
 // keep a hung program alive.
 //

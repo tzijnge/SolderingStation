@@ -6,7 +6,7 @@
 
 // Turns (setpoint, measured tip temperature) into a PWM duty (0..255) via
 // br3ttb/Arduino-PID-Library. compute() is meant to be called once per ADC
-// measurement cycle (see main.cpp's measureAndResume(), ~every 100ms) -
+// measurement cycle (see main.cpp's onMeasurement(), ~every 100ms) -
 // SetSampleTime() below matches that cadence.
 //
 // heaterOn comes from StationFsm (only its On state may heat) - passed in
