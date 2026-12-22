@@ -33,11 +33,11 @@
 
 #include "adc/AdcInput.h"
 #include "buzzer/Beeper.h"
-#include "counter/CounterPwmOutput.h"
 #include "display/DrawString.h"
 #include "display/MainScreen.h"
 #include "display/Screen.h"
 #include "display/ScreenManager.h"
+#include "heater/HeaterPwmOutput.h"
 #include "measurement/MeasurementLoop.h"
 #include "rpc/InputService.h"
 #include "rpc/RpcServer.h"
@@ -78,7 +78,7 @@ TemperatureDisplay setpointDisplay(tft, 50, TFT_GREEN); // button/encoder contro
 // below, checked by every display task so each only draws on its own
 // screen. See display/Screen.h.
 ActiveScreen activeScreen;
-CounterPwmOutput pwmOutput(BCM23);
+HeaterPwmOutput pwmOutput(BCM23);
 
 // Pauses the heater PWM around each tip temperature sample and delivers the
 // samples, all timed in hardware. Notifies measurementTask (declared below, hence
@@ -229,7 +229,7 @@ auto onMeasurement = []()
     duty = 0;
   }
   appliedDuty = duty;
-  pwmOutput.onCounterChanged(duty);
+  pwmOutput.setDuty(duty);
   // The only place the watchdog is fed, and the last statement: it proves the
   // whole measurement cycle (sample, safety check, PID, PWM update) ran to the
   // end. If the program hangs anywhere (or the hardware stops delivering
@@ -399,7 +399,7 @@ void setup()
   // possible. Until here it floats (its pull-down on the controller board
   // keeps the heater off meanwhile).
   pwmOutput.begin();
-  pwmOutput.onCounterChanged(0); // defined-off PWM state from boot, matching stationFsm's initial Off state
+  pwmOutput.setDuty(0); // defined-off PWM state from boot, matching stationFsm's initial Off state
 
   // USB CDC: the baud rate is ignored, data goes at USB speed. Carries the
   // RPC traffic (rpcServer) and the panic message.
@@ -493,7 +493,7 @@ void setup()
       etl::delegate<void(uint16_t)>::create<TipTemperature, &TipTemperature::onAdcSample>(tipTemperature));
   // Seeds tipTemperature; temperatureDisplayTask's first poll draws the initial number.
   // Sets up (not starts) the hardware measurement loop, which takes over TC1
-  // (the heater PWM, set up by the onCounterChanged(0) call at the top).
+  // (the heater PWM, set up by the setDuty(0) call at the top).
   adcInput.publish(measurementLoop.begin());
 
   // Drives telemetryTask - see there for why this is a separate task/timer

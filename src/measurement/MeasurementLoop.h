@@ -6,7 +6,7 @@
 
 // The 100 ms measurement cycle, run in hardware so that no software (display
 // redraws, Serial writes, I2C polling) can influence how long the heater PWM
-// is off. The heater PWM (TC1, see CounterPwmOutput) is paused for ~5.5 ms
+// is off. The heater PWM (TC1, see HeaterPwmOutput) is paused for ~5.5 ms
 // each cycle so its switching noise stays out of the tip temperature reading:
 //
 //   TC2   cycle timer, overflow every ~100 ms (16-bit, DIV1024, match
@@ -28,7 +28,7 @@
 // software at all.
 //
 // A duty written to TC1 at any time applies from the next PWM period (direct
-// CC write, see CounterPwmOutput); the stop lands at a fixed phase of the PWM
+// CC write, see HeaterPwmOutput); the stop lands at a fixed phase of the PWM
 // period, which cuts the last pulse of each cycle short (~0.27% of the power).
 //
 // If the ADC event never comes, TC1 stays stopped: the heater is off, and the
@@ -52,7 +52,7 @@ public:
 
   // Configures TC2, ADC1 and the event system, and makes TC1 start on an event
   // instead of free-running. TC1 must already be set up by a first
-  // CounterPwmOutput::onCounterChanged(). Returns a first, blocking reading of
+  // HeaterPwmOutput::setDuty(). Returns a first, blocking reading of
   // the tip input, to seed the temperature before the loop runs. Nothing runs
   // until start().
   uint16_t begin()
