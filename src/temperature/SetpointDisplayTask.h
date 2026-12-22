@@ -14,8 +14,9 @@
 // task (a button, the encoder, or the measurement cycle latching a fault)
 // just changed it. Anything but On (Off, Fault) shows the "---" placeholder.
 //
-// Part of the Main screen: only draws while it's active. invalidate() forces
-// a redraw - ScreenManager calls it after switching back to Main.
+// Part of the Main screen: only updates its widgets while it's active. The
+// screen keeps them (and their text) while the Fault screen shows, so after a
+// switch back this task just catches up with whatever changed meanwhile.
 class SetpointDisplayTask : public etl::task
 {
 public:
@@ -25,10 +26,6 @@ public:
         activeScreen(activeScreen_)
   {
   }
-
-  // The setpoint can never be INT16_MIN (clamped to 50..430), so this
-  // always differs from the next value polled.
-  void invalidate() { lastDrawnValue = INT16_MIN; }
 
   uint32_t task_request_work() const override
   {

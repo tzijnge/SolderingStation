@@ -22,7 +22,8 @@
 
 Declared in `platformio.ini` under `lib_deps`, fetched automatically by PlatformIO on build:
 
-- [LovyanGFX](https://github.com/lovyan03/LovyanGFX) — drives the 2.4" ILI9341 LCD (`#include <LovyanGFX.hpp>`, class `LGFX`), using genuine DMA-based SPI for speed. Needs `-D LGFX_AUTODETECT -D LGFX_WIO_TERMINAL` in `platformio.ini`'s `build_flags`, since PlatformIO's `seeed_wio_terminal` board definition doesn't define `ARDUINO_WIO_TERMINAL`, which LovyanGFX's autodetect normally keys off.
+- [LVGL](https://lvgl.io) 9.6 — draws the screens (`src/display/Ui.h`) as widgets. Configured in `include/lv_conf.h` (RGB565, software rendering, only the label and image widgets, no OS, no logging); its heap is a fixed 20 KB pool. Two partial 320×20 draw buffers, flushed by DMA through LovyanGFX (`src/display/LvglDisplay.h`). The fonts are `src/fonts/*.c`, generated from LovyanGFX's own fonts by `tools/lvgl_fonts.py` (`py tools/lvgl_fonts.py`; only needed when a font changes). An LVGL assertion or a full LVGL heap ends in `panic()` (see `lvgl_assert.h` and the `--wrap` flags in `platformio.ini`).
+- [LovyanGFX](https://github.com/lovyan03/LovyanGFX) — the display driver for the 2.4" ILI9341 LCD (`#include <LovyanGFX.hpp>`, class `LGFX`) and LVGL's flush backend; it also draws the boot messages and the `panic()` screen directly. Uses genuine DMA-based SPI for speed. Needs `-D LGFX_AUTODETECT -D LGFX_WIO_TERMINAL` in `platformio.ini`'s `build_flags`, since PlatformIO's `seeed_wio_terminal` board definition doesn't define `ARDUINO_WIO_TERMINAL`, which LovyanGFX's autodetect normally keys off.
 - [SparkFun_Qwiic_Twist_Arduino_Library](https://github.com/sparkfun/SparkFun_Qwiic_Twist_Arduino_Library) — driver for the Qwiic Twist rotary encoder, connected via a Grove-to-Qwiic cable on the WIO Terminal's Grove I2C port
 - [ETL (Embedded Template Library)](https://github.com/ETLCPP/etl) — used throughout for containers/utilities in this interrupt-driven design
 - [Arduino-PID-Library](https://github.com/br3ttb/Arduino-PID-Library) — drives the tip-temperature PID control loop
@@ -39,11 +40,11 @@ Build and upload using the PlatformIO sidebar in VS Code (project/build/upload i
 
 ### Images
 
-Images on the display, such as the warning sign on the fault screen, are drawn as SVG files in `assets/`. A script converts each one into a C++ header in `src/images/`, which the firmware draws by calling the header's `draw()` function. The generated headers are committed, so building the firmware doesn't need Python.
+Images on the display, such as the warning sign on the fault screen, are drawn as SVG files in `assets/`. A script converts each one into a C++ header in `src/images/`, which the firmware shows as an LVGL image (`lv_image_set_src(image, &Name::IMAGE)`). The generated headers are committed, so building the firmware doesn't need Python.
 
 | SVG | Generated header | Used in |
 |---|---|---|
-| `assets/warning_sign.svg` | `src/images/WarningSign.h` | `src/safety/FaultScreen.h` |
+| `assets/warning_sign.svg` | `src/images/WarningSign.h` | `src/display/Ui.h` |
 
 To change an image:
 
@@ -68,9 +69,9 @@ Things to know:
 - Never edit the generated header by hand; the next regeneration overwrites it.
 - To save flash, images are stored with a limited colour table (a palette): by default 16 colours, so each pixel takes 4 bits instead of the 16 bits of full colour. The warning sign takes about 4.9 KB instead of 19.5 KB. 16 colours is plenty for icons made of a few flat colours plus the smoothed shades along their edges. If the script reports many changed pixels for a more colourful image, use `--bits 8` (256 colours, 8 bits per pixel). For an image with only 2 or 4 flat colours and no smoothing, `--bits 1` or `--bits 2` makes it smaller still.
 - The script renders the image on a black background, the screen background, so its smoothed edges blend into black. Transparent parts of the SVG come out black.
-- The header contains the image's `WIDTH`, `HEIGHT` and a `draw(tft, x, y)` function, which draws it with its top-left corner at (x, y). All its data is stored in flash, not RAM.
-- If the image size changes, check the layout of the screen that uses it. `FaultScreen.h` centres the warning sign horizontally, but its vertical position (`SIGN_Y`) and the positions of the text above and the temperature below are fixed.
-- To add a new image, run the script with a new SVG, header name and namespace, add a row to the table above, and include the header where the image is drawn.
+- The header contains the image's `WIDTH`, `HEIGHT` and `IMAGE`, an `lv_image_dsc_t` for `lv_image_set_src()` (LVGL's indexed format: the colour table, then the indices). All its data is stored in flash, not RAM. `--bits` can be 1, 2, 4 or 8.
+- If the image size changes, check the layout of the screen that uses it. `Ui.h` centres the warning sign horizontally, but its vertical position (`SIGN_Y`) and the positions of the text above and the temperature below are fixed.
+- To add a new image, run the script with a new SVG, header name and namespace, add a row to the table above, and include the header where the image is used.
 
 ## Hardware
 

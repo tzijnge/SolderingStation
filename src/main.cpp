@@ -17,9 +17,13 @@
 // Its external enums' headers (station/StationStateId.h,
 // safety/SafetyMonitor.h) are pulled in here too, so they must stay free of
 // Arduino.h.
+//
+// LVGL (include/lv_conf.h) is included here too, as a whole: it pulls in
+// standard headers whose names the Arduino core's macros would mangle.
 #include <array>
 #include <etl/algorithm.h>
 #include <etl/string_stream.h>
+#include <lvgl.h>
 #include <soldering_station.hpp>
 
 #include <Arduino.h>
@@ -34,9 +38,10 @@
 #include "adc/AdcInput.h"
 #include "buzzer/Beeper.h"
 #include "display/DrawString.h"
-#include "display/MainScreen.h"
+#include "display/LvglDisplay.h"
 #include "display/Screen.h"
 #include "display/ScreenManager.h"
+#include "display/Ui.h"
 #include "heater/HeaterPwmOutput.h"
 #include "measurement/MeasurementLoop.h"
 #include "rpc/InputService.h"
@@ -48,6 +53,7 @@
 #include "station/StationEvents.h"
 #include "station/StationFsm.h"
 #include "system/Panic.h"
+#include "system/StackMonitor.h"
 #include "tasks/EncoderTask.h"
 #include "tasks/NotifyTask.h"
 #include "temperature/SetpointDisplayTask.h"
@@ -63,19 +69,16 @@
 LGFX tft;
 TWIST twist;
 
-// This panel is 320x240 in landscape (setRotation(1)). Each row's visual
-// bounding box is 54px tall - not the raw 48px font 7 digit height, since
-// the degree-C suffix's 'C' is bottom-aligned with the digits (see
-// TemperatureDisplay::begin()) and sticks up 6px above the digit top.
-// Centering two such rows with equal top margin/gap/bottom margin across
-// the 240px height solves 3*M + 2*54 = 240, giving M = 44: margin 44, row
-// top at y=50 (44+6, since the row's own visual top is y-6), row bottom at
-// 98, another 44px gap, second row top at y=148, bottom at 196, then a
-// final 44px margin to the bottom edge.
-TemperatureDisplay setpointDisplay(tft, 50, TFT_GREEN); // button/encoder controlled
+// LVGL draws the screens (see display/Ui.h), through LovyanGFX as the flush
+// backend. Its scheduler task is added in setup().
+LvglDisplay lvglDisplay(tft);
+
+// This panel is 320x240 in landscape (setRotation(1)). The screens' layout
+// is described in display/Ui.h.
+TemperatureDisplay setpointDisplay(Ui::SETPOINT_Y, Ui::SETPOINT_COLOR); // button/encoder controlled
 
 // Which full screen (Main/Fault) is showing - switched by screenManager
-// below, checked by every display task so each only draws on its own
+// below, checked by every display task so each only updates its own
 // screen. See display/Screen.h.
 ActiveScreen activeScreen;
 HeaterPwmOutput pwmOutput(BCM23);
@@ -134,11 +137,37 @@ auto hang = []()
   }
 };
 NotifyTask leftButtonTask(hang);
-#else
-NotifyTask leftButtonTask(rotateDown);
-#endif
 NotifyTask middleButtonTask(press);
 NotifyTask rightButtonTask(rotateUp);
+#elif defined(LVGL_SELFTEST)
+// Test build only (env:seeed_wio_terminal_lvgl_selftest, see
+// REGRESSION_TESTS.md DI-5..DI-7): the buttons trigger the errors LVGL must
+// turn into panic().
+// Left: an LVGL assertion (a NULL object).
+auto lvglAssertTest = []() { lv_label_set_text(nullptr, "assert"); };
+// Middle: LVGL's heap full - widgets until the allocation fails.
+auto lvglOutOfMemoryTest = []()
+{
+  while (true)
+  {
+    lv_obj_create(lv_screen_active());
+  }
+};
+// Right: panic() while a strip is in flight to the display - the next flush
+// panics, and a redraw of the screen makes sure there is one.
+auto lvglFlushPanicTest = []()
+{
+  lvglDisplay.panicInNextFlush();
+  lv_obj_invalidate(lv_screen_active());
+};
+NotifyTask leftButtonTask(lvglAssertTest);
+NotifyTask middleButtonTask(lvglOutOfMemoryTest);
+NotifyTask rightButtonTask(lvglFlushPanicTest);
+#else
+NotifyTask leftButtonTask(rotateDown);
+NotifyTask middleButtonTask(press);
+NotifyTask rightButtonTask(rotateUp);
+#endif
 
 // Polls setpoint rather than observing it - see SetpointDisplayTask and
 // TemperatureSetpoint's own comments for why the redraw is decoupled from
@@ -160,7 +189,7 @@ SetpointDisplayTask setpointDisplayTask(setpoint, stationFsm, setpointDisplay, a
 // that redraw is a slow (~17ms, see project notes) SPI write and
 // onMeasurement() should run promptly after each sample, not after whatever a
 // redraw happens to cost that cycle.
-TemperatureDisplay temperatureDisplay(tft, 148, TFT_MAGENTA);
+TemperatureDisplay temperatureDisplay(Ui::TIP_Y, Ui::TIP_COLOR);
 TipTemperature tipTemperature;
 AdcInput adcInput;
 
@@ -246,7 +275,7 @@ auto notifyLeftButton = etl::delegate<void(void)>::create<NotifyTask, &NotifyTas
 auto notifyMiddleButton = etl::delegate<void(void)>::create<NotifyTask, &NotifyTask::notify>(middleButtonTask);
 auto notifyRightButton = etl::delegate<void(void)>::create<NotifyTask, &NotifyTask::notify>(rightButtonTask);
 InputService inputService(rotate, press, notifyLeftButton, notifyMiddleButton, notifyRightButton);
-StatusService statusService(stationFsm, setpoint, tipTemperature, appliedDuty, measurementLoop);
+StatusService statusService(stationFsm, setpoint, tipTemperature, appliedDuty, measurementLoop, lvglDisplay);
 TelemetryService telemetryService(Serial, stationFsm, setpoint, tipTemperature, appliedDuty);
 RpcServer rpcServer(Serial);
 
@@ -264,15 +293,15 @@ TipTemperatureDisplayTask temperatureDisplayTask(tipTemperature, temperatureDisp
 
 // The Fault screen shows the tip temperature too (centered, below the
 // warning sign), with its own display/task pair - only one of the two tasks
-// draws at a time, depending on activeScreen.
-TemperatureDisplay faultTemperatureDisplay(tft, FaultScreen::TEMPERATURE_Y, TFT_WHITE,
-                                           TemperatureDisplay::Alignment::Center);
+// updates its widgets at a time, depending on activeScreen.
+TemperatureDisplay faultTemperatureDisplay(Ui::FAULT_TIP_Y, Ui::FAULT_TIP_COLOR, TemperatureDisplay::Alignment::Center);
 TipTemperatureDisplayTask faultTemperatureDisplayTask(tipTemperature, faultTemperatureDisplay, activeScreen,
                                                       Screen::Fault);
 
-MainScreen mainScreen(tft, setpointDisplay, temperatureDisplay, setpointDisplayTask, temperatureDisplayTask);
-FaultScreen faultScreen(tft, faultTemperatureDisplay, faultTemperatureDisplayTask);
-ScreenManager screenManager(tft, stationFsm, activeScreen, mainScreen, faultScreen);
+// The widgets of both screens, built in setup() once LVGL is up.
+Ui ui(setpointDisplay, temperatureDisplay, faultTemperatureDisplay);
+FaultScreen faultScreen(ui);
+ScreenManager screenManager(stationFsm, activeScreen, ui, faultScreen);
 
 // "Single" (not "multiple"): processes at most one unit of work per task
 // per round before moving to the next, so a task whose task_request_work()
@@ -281,7 +310,7 @@ ScreenManager screenManager(tft, stationFsm, activeScreen, mainScreen, faultScre
 // temperatureController and pwmOutput aren't scheduler tasks at all - each
 // update happens synchronously, inline, as part of the producing task's
 // task_process_work() call.
-etl::scheduler<etl::scheduler_policy_sequential_single, 12> scheduler;
+etl::scheduler<etl::scheduler_policy_sequential_single, 13> scheduler;
 
 // See system/Panic.h. Runs inside whichever task hit the error and never
 // returns to the scheduler, so no other task (display redraws, the
@@ -305,7 +334,12 @@ void panic(etl::string_view title, etl::string_view detail)
   Serial.write(detail.data(), detail.size());
   Serial.println();
 
+  // Direct to the display driver, no LVGL: it must work whatever state LVGL
+  // is in (an assertion or an out-of-memory error ends up here). First wait
+  // for a strip of LVGL's that is still in flight.
+  lvglDisplay.finishForPanic();
   tft.fillScreen(TFT_BLACK);
+  tft.setTextSize(1); // setup() leaves it at 2
   tft.setFont(&fonts::Font4);
   tft.setTextPadding(0);
   tft.setTextColor(TFT_RED, TFT_BLACK);
@@ -346,6 +380,57 @@ void panic(etl::string_view title, etl::string_view detail)
   }
 
   NVIC_SystemReset();
+}
+
+// An LVGL assertion (LV_ASSERT_HANDLER, see include/lvgl_assert.h) stops the
+// station like any other programming error. LVGL's own handler is an endless
+// loop.
+extern "C" void lvgl_assert_failed(const char *file, int line)
+{
+  // Only the file's name (the path is long), and the line.
+  const char *name = file;
+  for (const char *c = file; *c != '\0'; ++c)
+  {
+    if (*c == '/' || *c == '\\')
+    {
+      name = c + 1;
+    }
+  }
+  etl::string<48> detail;
+  etl::string_stream stream(detail);
+  stream << name << ":" << line;
+  panic("LVGL assertion", detail);
+}
+
+// LVGL's allocation fails when its heap (LV_MEM_SIZE) is full, and most of its
+// callers don't check the result (lv_obj_create() just returns NULL, with no
+// assertion). A full heap is a programming error like any other here: the
+// allocation functions are wrapped (-Wl,--wrap=..., see platformio.ini) and
+// end in panic() instead of returning NULL.
+extern "C"
+{
+  void *__real_lv_malloc_core(size_t size);
+  void *__real_lv_realloc_core(void *p, size_t newSize);
+
+  void *__wrap_lv_malloc_core(size_t size)
+  {
+    void *p = __real_lv_malloc_core(size);
+    if (p == nullptr)
+    {
+      panic("LVGL", "out of memory");
+    }
+    return p;
+  }
+
+  void *__wrap_lv_realloc_core(void *p, size_t newSize)
+  {
+    void *q = __real_lv_realloc_core(p, newSize);
+    if (q == nullptr)
+    {
+      panic("LVGL", "out of memory");
+    }
+    return q;
+  }
 }
 
 // Runs whenever a full scheduler pass finds no task with work. yield() is
@@ -473,20 +558,18 @@ void setup()
   pinMode(BCM21, INPUT_PULLUP);
   attachInterrupt(digitalPinToInterrupt(BCM21), onEncoderInterrupt, FALLING);
 
-  // Text datum is set explicitly by TemperatureDisplay itself on every draw
-  // (TR_DATUM for the number, TL_DATUM for the degree-C suffix), not relied
-  // on as ambient state here.
-  tft.setFont(&fonts::Font7); // 0-9, ':', '-', '.'
-  tft.setTextSize(1);
-  // Shared with TemperatureDisplay's suffix positioning - see its header.
-  tft.setTextPadding(TemperatureDisplay::NUMBER_PADDING);
-
   // Before anything can post events to it: the scheduler (and with it every
   // producer - buttons, encoder, measurement cycle) only starts in loop().
   stationFsm.start();
-  setpointDisplay.begin(); // draws the static degree-C suffix once
 
-  temperatureDisplay.begin(); // draws the static degree-C suffix once
+  // From here on LVGL owns the display (tft's own drawing above is only the
+  // boot messages; panic() draws straight to it again, as a last resort). The
+  // stack is painted just before, for the high-water mark of the status
+  // service's display function: after tft.begin(), which allocates from the
+  // heap.
+  StackMonitor::paint();
+  lvglDisplay.begin();
+  ui.build(); // the Main screen shows, from the first slice of lvglDisplay on
   adcInput.add_observer(
       etl::delegate<void(uint16_t)>::create<TipTemperature, &TipTemperature::onAdcSample>(tipTemperature));
   // Seeds tipTemperature; temperatureDisplayTask's first poll draws the initial number.
@@ -518,6 +601,7 @@ void setup()
   scheduler.add_task(temperatureDisplayTask);
   scheduler.add_task(faultTemperatureDisplayTask);
   scheduler.add_task(screenManager);
+  scheduler.add_task(lvglDisplay);
   scheduler.set_idle_callback(idleCallback);
 
   // After a watchdog reset the station starts in Fault instead of Off, so

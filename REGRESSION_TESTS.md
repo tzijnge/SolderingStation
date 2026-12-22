@@ -39,9 +39,21 @@ Useful for many tests:
 ## 3. Display
 
 - **DI-1 Main screen.** Station On, heating up and holding the setpoint.
-  Expected: the setpoint (green, top) and tip temperature (magenta, below) with a °C suffix, no flicker, and only changed digits redrawn.
+  Expected: the setpoint (green, top) and tip temperature (magenta, below) in 7-segment digits with a °C suffix (ring and C), no flicker, and only changed digits redrawn. Upright landscape.
 - **DI-2 Off state.** Turn the station Off.
   Expected: the setpoint shows `---`, and the tip temperature keeps updating while the tip cools.
+- **DI-3 Fault screen (#38).** During each fault test in section 6.
+  Expected: a red message on top (Font4 size, or smaller if it doesn't fit: "Heater at full power too long"), the warning sign, the live tip temperature centered in white (with the °C suffix), and "Press knob to reset" in grey at the bottom. No flicker. Compare with a photo of the screens before #38 if in doubt: same layout and look.
+- **DI-4 Screen switching (#38).** Cause a fault (SF-1), acknowledge it with the knob, and repeat a few times, also with the station On and Off.
+  Expected: each switch is clean (no remains of the other screen, no stripes or stray pixels), the Main screen shows the current setpoint and temperature straight away (also if the knob was turned while the Fault screen was showing, which is ignored, or the tip cooled meanwhile), and the Fault screen shows the right message for each fault.
+- **DI-5 LVGL assertion becomes a panic (#38) (self-test build).** Upload the `seeed_wio_terminal_lvgl_selftest` environment: left button = assertion, middle = out of memory, right = panic during a flush. Press the left button.
+  Expected: the heater is off, the red panic screen shows "LVGL assertion" and the file and line, the same text appears on serial, and the Twist LED turns red. Reboots on a new knob press (as PA-1).
+- **DI-6 LVGL out of memory becomes a panic (#38) (self-test build).** Press the middle button.
+  Expected: the red panic screen shows "LVGL" and "out of memory" (no watchdog reset: the screen stays until a knob press), the heater is off.
+- **DI-7 Panic during a flush (#38) (self-test build).** Press the right button, several times (power-cycle in between), with the station On and Off.
+  Expected: the red panic screen "TEST" / "panic with a strip in flight" is complete and clean every time (no stripes of the previous screen, no garbage), and a knob press reboots.
+- **DI-8 Display cost (#38).** `lrpcc status display` (read-and-clear for the times: the first call gives the time since boot). Then run a scenario (turn the knob continuously for 30 s, or trigger a fault and acknowledge it) and call it again.
+  Expected: `slice_max_us` about 35 ms or less while only values change, about 70 ms at most when the screen switches. `heap_used_max` well below `heap_total` (20 KB), and `stack_used_max` well below `stack_total`. The RAM and flash left free after the build (PlatformIO build summary) are at least 20% each; record the numbers in the PR.
 
 ## 4. Temperature measurement
 
@@ -140,7 +152,7 @@ The heater PWM is paused for about 5.5 ms each 100 ms cycle around the tip tempe
 
 - **ML-1 Quiet (#33).** Setpoint 300 °C, station On, nothing touched, capture at least 1 minute.
   Expected: every pause is 5.5 ms ±10 µs (the last pulse before it is shortened to a few µs by the stop), repeating every 100 ms (99.99 ms measured in the spike).
-- **ML-2 Busy (#33).** Same capture, while turning the knob back and forth continuously (setpoint redraws), now and then pressing the middle button, with the telemetry stream running (`tools/telemetry.py`) and an `lrpcc` call every few seconds.
+- **ML-2 Busy (#33, #38).** Same capture, while turning the knob back and forth continuously (setpoint redraws), now and then pressing the middle button, and now and then causing a fault and acknowledging it (screen switches, the longest LVGL slices), with the telemetry stream running (`tools/telemetry.py`) and an `lrpcc` call every few seconds.
   Expected: the same numbers as ML-1: no pause longer or shorter than 5.5 ms ±10 µs.
 - **ML-3 No missed or doubled pauses (#33).** Station On at 300 °C, display and telemetry running. Run `lrpcc status all` (`cycles` and `results`) at the start, and again after 10 minutes (close the telemetry script first, it holds the port).
   Expected: `cycles` grew by about 6000 (10 min / 100 ms), `results` by the same amount (or one less at most, if a cycle was under way when it was read), and `cycles - results` stays 0 or 1 at both readings.
