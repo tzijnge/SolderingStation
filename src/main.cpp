@@ -399,8 +399,7 @@ void setup()
   // Before anything slow (display, I2C): drive the heater pin low as early as
   // possible. Until here it floats (its pull-down on the controller board
   // keeps the heater off meanwhile).
-  pwmOutput.begin();
-  pwmOutput.setDuty(0); // defined-off PWM state from boot, matching stationFsm's initial Off state
+  pwmOutput.begin(); // defined-off PWM state from boot, matching stationFsm's initial Off state
 
   // USB CDC: the baud rate is ignored, data goes at USB speed. Carries the
   // RPC traffic (rpcServer) and the panic message.
@@ -494,7 +493,7 @@ void setup()
       etl::delegate<void(uint16_t)>::create<TipTemperature, &TipTemperature::onAdcSample>(tipTemperature));
   // Seeds tipTemperature; temperatureDisplayTask's first poll draws the initial number.
   // Sets up (not starts) the hardware measurement loop, which takes over TC1
-  // (the heater PWM, set up by the setDuty(0) call at the top).
+  // (the heater PWM, set up by begin() at the top).
   adcInput.publish(measurementLoop.begin());
 
   // Drives telemetryTask - see there for why this is a separate task/timer

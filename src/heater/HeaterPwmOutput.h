@@ -22,21 +22,21 @@ public:
   // window needn't hold a whole number of periods.
   constexpr HeaterPwmOutput(uint32_t pin_, uint32_t periodCounts_) : pin(pin_), periodCounts(periodCounts_) {}
 
-  // Low from the moment it's an output, until the first setDuty().
-  void begin() { forceOff(); }
+  // Low from the moment it's an output. Then sets up the timer (TC1 for BCM23/A2,
+  // 8-bit PWM) at duty 0 with the configured period, and hands the pin to it.
+  void begin()
+  {
+    forceOff();
+    analogWrite(pin, 0);
+    setPeriod();
+  }
 
-  // The first call also sets up the timer (TC1 for BCM23/A2, 8-bit PWM) and
-  // the pin; later calls only write its compare register. value (0..255) is
-  // scaled to the PWM period: 255 is fully on.
+  // Only writes the compare register of the timer set up by begin(). value
+  // (0..255) is scaled to the PWM period: 255 is fully on.
   void setDuty(uint8_t value)
   {
     const uint8_t counts = static_cast<uint8_t>((static_cast<uint32_t>(value) * periodCounts + 127) / 255);
     analogWrite(pin, counts);
-    if (!configured)
-    {
-      configured = true;
-      setPeriod();
-    }
   }
 
   // Takes the pin away from the timer and drives it low, whatever the timer
@@ -68,5 +68,4 @@ private:
 
   uint32_t pin;
   uint32_t periodCounts;
-  bool configured = false;
 };

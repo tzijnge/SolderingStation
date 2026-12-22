@@ -52,8 +52,8 @@ public:
   explicit MeasurementLoop(etl::delegate<void(void)> onResult_) : onResult(onResult_) {}
 
   // Configures TC2, ADC1 and the event system, and makes TC1 start on an event
-  // instead of free-running. TC1 must already be set up by a first
-  // HeaterPwmOutput::setDuty(). Returns a first, blocking reading of
+  // instead of free-running. TC1 must already be set up by
+  // HeaterPwmOutput::begin(). Returns a first, blocking reading of
   // the tip input, to seed the temperature before the loop runs. Nothing runs
   // until start().
   uint16_t begin()
